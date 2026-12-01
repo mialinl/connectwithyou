@@ -256,12 +256,14 @@ function randMs(minS, maxS) {    // 等待时长（毫秒）
   const lo = Math.round(minS * 1000), hi = Math.max(lo, Math.round(maxS * 1000));
   return lo + randInt(hi - lo + 1);
 }
+let lastBeat = Date.now();         // 他最后一次有动静的时间（看门狗用）
+function beat() { lastBeat = Date.now(); }
 let hurry = false;                 // 切到后台时为 true：不再等，立刻说完
 const sleepers = new Set();
 function sleep(ms) {
   if (hurry) return Promise.resolve();
   return new Promise(r => {
-    const wake = () => { clearTimeout(t); sleepers.delete(wake); r(); };
+    const wake = () => { clearTimeout(t); sleepers.delete(wake); beat(); r(); };
     const t = setTimeout(wake, ms);
     sleepers.add(wake);
   });
@@ -394,7 +396,7 @@ function renderEntry(en) {
 }
 function banner() {
   const lines = [
-    'connectwithyou v0.5',
+    'connectwithyou v0.6',
     '信道：crypto.getRandomValues（与你输入的内容无关）',
     `词库：${slots.length} 格 · ${countBlocks(slots)} 块 · 每格含"跳过"`,
     '/帮助 查看指令。空着按回车 = 等他开口。',
@@ -427,64 +429,125 @@ function sysLine(text) {   // 只显示，不存
 /* ───────── 他开口 ───────── */
 let state = 'idle';        // idle | waiting | typing
 let waitTimer = null;
+let dueAt = 0;             // 这次该开口的时间
 let again = false;
+let gen = 0;               // 每次开口一个编号；看门狗重启时作废旧的那次
+let typingLine = null;
+const ABORT = {};
+const PENDING = 'cwy.pending';   // 有话没回完：重开页面时接着回
 
 function requestReply() {
+  try { localStorage.setItem(PENDING, '1'); } catch (e) {}
   if (state === 'typing') { again = true; return; }
   if (hurry) { state = 'waiting'; speak(); return; }
   if (waitTimer) clearTimeout(waitTimer);
   state = 'waiting';
-  waitTimer = setTimeout(() => { waitTimer = null; speak(); }, randMs(settings.delayMin, settings.delayMax));
+  const wait = randMs(settings.delayMin, settings.delayMax);
+  dueAt = Date.now() + wait;
+  waitTimer = setTimeout(() => { waitTimer = null; if (state === 'waiting') speak(); }, wait);
 }
 
 async function speak() {
+  if (waitTimer) { clearTimeout(waitTimer); waitTimer = null; }
   if (!slots.length) { state = 'idle'; sysLine('⚠ 词库是空的，先去 [词库] 填一点吧'); return; }
+  const my = ++gen;
+  const live = () => { if (my !== gen) throw ABORT; };
   state = 'typing';
-  const max = Math.max(1, settings.maxSentences | 0);
-  for (let s = 0; s < max; s++) {
-    const parts = [];
+  beat();
+  try {
+    const max = Math.max(1, settings.maxSentences | 0);
+    for (let s = 0; s < max; s++) {
+      const parts = [];
 
-    // 正在输入的那一行
-    const stick = nearBottom();
-    const line = el('div', 'line');
-    line.appendChild(el('span', 'ts', hhmm(Date.now())));
-    line.appendChild(el('span', 'p-him', settings.him + ' > '));
-    const textSpan = el('span');
-    const cursor = el('span', 'cursor');
-    const scanEl = el('span', 'scan');
-    line.appendChild(textSpan);
-    line.appendChild(cursor);
-    line.appendChild(scanEl);
-    logEl.appendChild(line);
-    if (stick) toBottom();
+      // 正在输入的那一行
+      const stick = nearBottom();
+      const line = el('div', 'line');
+      line.appendChild(el('span', 'ts', hhmm(Date.now())));
+      line.appendChild(el('span', 'p-him', settings.him + ' > '));
+      const textSpan = el('span');
+      const cursor = el('span', 'cursor');
+      const scanEl = el('span', 'scan');
+      line.appendChild(textSpan);
+      line.appendChild(cursor);
+      line.appendChild(scanEl);
+      logEl.appendChild(line);
+      typingLine = line;
+      if (stick) toBottom();
 
-    for (const slot of slots) {
-      const p = await rollSlotLive(slot, scanEl);  // 想这一格；跳过的格子就是想完了没打字
-      parts.push(p);
-      for (const ch of p.text) {
-        textSpan.textContent += ch;
-        if (nearBottom()) toBottom();
-        await sleep(randMs(0.05, 0.14));
+      for (const slot of slots) {
+        const p = await rollSlotLive(slot, scanEl);  // 想这一格；跳过的格子就是想完了没打字
+        live();
+        parts.push(p);
+        for (const ch of p.text) {
+          textSpan.textContent += ch;
+          beat();
+          if (nearBottom()) toBottom();
+          await sleep(randMs(0.05, 0.14));
+          live();
+        }
       }
-    }
-    await sleep(randMs(0.2, 0.5));
-    line.remove();
+      await sleep(randMs(0.2, 0.5));
+      live();
+      line.remove();
+      typingLine = null;
 
-    const text = parts.map(p => p.text).join('');
-    const traces = parts.map(p => p.trace);
-    let cont = false;
-    if (s < max - 1) {
-      const c = randInt(2);
-      cont = c === 0;
-      traces.push(`继续 ${c + 1}/2 ${cont ? '是' : '停'}`);
+      const text = parts.map(p => p.text).join('');
+      const traces = parts.map(p => p.trace);
+      let cont = false;
+      if (s < max - 1) {
+        const c = randInt(2);
+        cont = c === 0;
+        traces.push(`继续 ${c + 1}/2 ${cont ? '是' : '停'}`);
+      }
+      push({ who: 'him', text, t: Date.now(), trace: traces.join(' · ') });
+      if (!cont) break;
+      await sleep(randMs(0.6, 1.6));
+      live();
     }
-    push({ who: 'him', text, t: Date.now(), trace: traces.join(' · ') });
-    if (!cont) break;
-    await sleep(randMs(0.6, 1.6));
+  } catch (e) {
+    if (e === ABORT) return;               // 被看门狗作废了，什么都不动
+    sysLine('⚠ 出错了：' + (e && e.message || e));
+  } finally {
+    if (my === gen) {
+      if (typingLine) { typingLine.remove(); typingLine = null; }
+      state = 'idle';
+      if (again) { again = false; requestReply(); }
+      else { try { localStorage.removeItem(PENDING); } catch (e) {} }
+    }
   }
-  state = 'idle';
-  if (again) { again = false; requestReply(); }
 }
+
+/* 看门狗：iOS 把页面冻住又放回来时，计时器偶尔会不再响，他就卡在半路。
+   有动静的时候检查一下，卡住了就重新连上；连计时器都死了就重开页面（记录都已存好） */
+let lastTick = Date.now();
+let visibleSince = Date.now();
+let lastRestart = 0;
+function stuckMs() {
+  const most = Math.max(2, ...slots.map(sl => (sl.groups.length || sl.items.length) + 1),
+                           ...slots.flatMap(sl => sl.groups.map(g => g.items.length)));
+  return Math.max(20000, (settings.thinkBase + settings.thinkPer * most + 1) * 3000);
+}
+function watchdog() {
+  if (document.hidden) return;
+  const now = Date.now();
+  if (now - visibleSince < 5000) return;            // 刚回来，先给它几秒缓一缓
+  if (state !== 'idle' && now - lastTick > 5000) {  // 计时器整个停了
+    location.reload();
+    return;
+  }
+  if (state === 'waiting' && now > dueAt + 2000) { speak(); return; }
+  if (state === 'typing' && now - lastBeat > stuckMs()) {
+    if (now - lastRestart < 60000) { location.reload(); return; }
+    lastRestart = now;
+    gen++;                                          // 作废卡住的那次
+    if (typingLine) { typingLine.remove(); typingLine = null; }
+    state = 'idle';
+    sysLine('（信号断了一下，重新连上）');
+    requestReply();
+  }
+}
+setInterval(() => { lastTick = Date.now(); watchdog(); }, 1000);
+['pointerdown', 'focus', 'pageshow'].forEach(ev => window.addEventListener(ev, () => watchdog()));
 
 /* 后台保活：循环放静音音频，iOS 就不会冻住页面（不能 muted / 音量 0，否则不算在播放） */
 const keep = (() => {
@@ -511,6 +574,7 @@ document.addEventListener('pointerdown', () => { if (settings.keepalive && !keep
 
 // 没在保活时的兜底：iOS 会冻住后台计时器，一切出去，他就把正在想的话立刻说完
 document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) { visibleSince = Date.now(); lastTick = Date.now(); beat(); }
   if (!document.hidden && settings.keepalive && !keep.alive()) keep.start();
   if (document.hidden && !keep.alive()) {
     hurry = true;
@@ -534,6 +598,7 @@ $('input').addEventListener('submit', e => {
   const v = $('msg').value.trim();
   $('msg').value = '';
   keep.start();
+  watchdog();
   if (v.startsWith('/')) return command(v);
   if (v) push({ who: 'me', text: v, t: Date.now() });
   requestReply();
@@ -658,6 +723,8 @@ if (window.visualViewport) {
   fit();
 }
 renderAll();
+// 上次有话没回完（页面被关掉或重开了）：接着回
+try { if (localStorage.getItem(PENDING)) requestReply(); } catch (e) {}
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 }
