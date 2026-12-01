@@ -8,7 +8,7 @@
 <meta name="color-scheme" content="dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="传讯">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
@@ -29,7 +29,6 @@
   html, body { margin: 0; height: 100%; color: var(--fg); }
   html { background: var(--panel); }   /* 万一底下还有缝，看起来也是输入栏的延伸 */
   body { background: var(--bg); }
-  body.ios-app { bottom: auto; height: var(--app-h); }
   body {
     font: 15px/1.6 var(--font);
     display: flex; flex-direction: column;
@@ -254,7 +253,16 @@ function randMs(minS, maxS) {    // 等待时长（毫秒）
   const lo = Math.round(minS * 1000), hi = Math.max(lo, Math.round(maxS * 1000));
   return lo + randInt(hi - lo + 1);
 }
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+let hurry = false;                 // 切到后台时为 true：不再等，立刻说完
+const sleepers = new Set();
+function sleep(ms) {
+  if (hurry) return Promise.resolve();
+  return new Promise(r => {
+    const wake = () => { clearTimeout(t); sleepers.delete(wake); r(); };
+    const t = setTimeout(wake, ms);
+    sleepers.add(wake);
+  });
+}
 
 /* ───────── 词库解析 ─────────
    # 格名
@@ -314,7 +322,7 @@ async function decide(labels, scanEl) {
   const end = Date.now() + think;
   scanEl.classList.remove('land');
   if (settings.scan) {
-    while (Date.now() < end) {
+    while (Date.now() < end && !hurry) {
       scanEl.textContent = labels[randInt(labels.length)];
       await sleep(Math.min(Math.max(0, end - Date.now()), randMs(0.09, 0.2)));
     }
@@ -383,7 +391,7 @@ function renderEntry(en) {
 }
 function banner() {
   const lines = [
-    'connectwithyou v0.3',
+    'connectwithyou v0.4',
     '信道：crypto.getRandomValues（与你输入的内容无关）',
     `词库：${slots.length} 格 · ${countBlocks(slots)} 块 · 每格含"跳过"`,
     '/帮助 查看指令。空着按回车 = 等他开口。',
@@ -420,6 +428,7 @@ let again = false;
 
 function requestReply() {
   if (state === 'typing') { again = true; return; }
+  if (hurry) { state = 'waiting'; speak(); return; }
   if (waitTimer) clearTimeout(waitTimer);
   state = 'waiting';
   waitTimer = setTimeout(() => { waitTimer = null; speak(); }, randMs(settings.delayMin, settings.delayMax));
@@ -473,6 +482,17 @@ async function speak() {
   state = 'idle';
   if (again) { again = false; requestReply(); }
 }
+
+// iOS 不让网页在后台跑计时器：一切出去，他就把正在想的话立刻说完，回来时已经在屏幕上了
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    hurry = true;
+    [...sleepers].forEach(w => w());
+    if (state === 'waiting' && waitTimer) { clearTimeout(waitTimer); waitTimer = null; speak(); }
+  } else {
+    hurry = false;
+  }
+});
 
 /* ───────── 输入与指令 ───────── */
 const HELP = [
@@ -591,16 +611,20 @@ function clearLog() {
 $('btn-clear').onclick = clearLog;
 
 /* ───────── 启动 ───────── */
-// iOS 主屏幕模式下，黑色透明状态栏会让视口短一截，底下留缝；直接按屏幕高度撑满
-if (navigator.standalone) {
+// 键盘弹出时，把整页贴住可见区域，输入框跟着键盘走，页面不往上飘
+if (window.visualViewport) {
+  const vv = window.visualViewport;
   const fit = () => {
-    const portrait = window.matchMedia('(orientation: portrait)').matches;
-    const h = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
-    document.documentElement.style.setProperty('--app-h', h + 'px');
-    document.body.classList.add('ios-app');
+    const stick = nearBottom();
+    document.body.style.top = vv.offsetTop + 'px';
+    document.body.style.bottom = 'auto';
+    document.body.style.height = vv.height + 'px';
+    window.scrollTo(0, 0);
+    if (stick) toBottom();
   };
+  vv.addEventListener('resize', fit);
+  vv.addEventListener('scroll', fit);
   fit();
-  window.addEventListener('orientationchange', () => setTimeout(fit, 300));
 }
 renderAll();
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
