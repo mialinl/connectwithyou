@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>connectwithyou</title>
+<meta name="theme-color" content="#0b0f14">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="传讯">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<style>
+  :root {
+    --bg: #0b0f14;
+    --panel: #111821;
+    --line: #1f2a36;
+    --fg: #c9d1d9;
+    --dim: #5c6773;
+    --me: #5aa9e6;      /* 深海蓝 */
+    --him: #d19a66;     /* 棕 */
+    --ok: #7ec699;
+    --font: "SF Mono", ui-monospace, Menlo, Consolas, "Noto Sans Mono CJK SC", "PingFang SC", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); }
+  body {
+    font: 15px/1.6 var(--font);
+    display: flex; flex-direction: column;
+    height: 100dvh;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  }
+  header {
+    display: flex; align-items: center; gap: 12px;
+    padding: 8px 14px; border-bottom: 1px solid var(--line);
+    font-size: 13px; color: var(--dim); flex: none;
+  }
+  header .title { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  header .dot { color: var(--ok); }
+  button {
+    font: inherit; color: var(--fg); background: none; border: 1px solid var(--line);
+    padding: 4px 10px; border-radius: 4px; cursor: pointer;
+  }
+  button:active { background: var(--line); }
+  header button { border: none; padding: 4px 2px; color: var(--dim); }
+  header button:hover { color: var(--fg); }
+
+  #log {
+    flex: 1; overflow-y: auto; padding: 12px 14px 20px;
+    overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+  }
+  .line { white-space: pre-wrap; word-break: break-word; margin: 2px 0; }
+  .ts { color: var(--dim); font-size: 12px; margin-right: 6px; }
+  .p-me { color: var(--me); }
+  .p-him { color: var(--him); }
+  .sys { color: var(--dim); }
+  .silence { color: var(--dim); font-style: italic; }
+  .trace { color: var(--dim); font-size: 12px; margin: 0 0 8px 2ch; white-space: pre-wrap; word-break: break-word; }
+  .hide-trace .trace { display: none; }
+  .cursor {
+    display: inline-block; width: 0.6em; height: 1.1em; vertical-align: text-bottom;
+    background: var(--him); animation: blink 1s steps(1) infinite; margin-left: 1px;
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  form#input {
+    display: flex; align-items: center; gap: 8px; flex: none;
+    border-top: 1px solid var(--line); background: var(--panel);
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+  }
+  form#input .prompt { color: var(--me); white-space: nowrap; }
+  #msg {
+    flex: 1; min-width: 0; font: inherit; font-size: 16px; color: var(--fg);
+    background: none; border: none; outline: none; caret-color: var(--me);
+  }
+  #msg::placeholder { color: var(--dim); }
+
+  .overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none;
+    align-items: stretch; justify-content: center; padding: env(safe-area-inset-top) 0 0;
+  }
+  .overlay.open { display: flex; }
+  .sheet {
+    background: var(--bg); width: 100%; max-width: 720px; display: flex; flex-direction: column;
+    border-left: 1px solid var(--line); border-right: 1px solid var(--line);
+  }
+  .sheet header { justify-content: space-between; }
+  .sheet .body { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+  .sheet .actions {
+    display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end;
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line);
+  }
+  .help { color: var(--dim); font-size: 12px; white-space: pre-wrap; }
+  textarea#lex {
+    flex: 1; min-height: 50vh; width: 100%; resize: none; font: inherit; font-size: 15px;
+    color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 10px;
+    outline: none;
+  }
+  .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .row label { min-width: 8em; color: var(--dim); }
+  .row input[type=text], .row input[type=number] {
+    font: inherit; font-size: 16px; color: var(--fg); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 4px; padding: 4px 8px; width: 9em;
+  }
+  .row input[type=number] { width: 6em; }
+  hr { border: none; border-top: 1px solid var(--line); width: 100%; margin: 4px 0; }
+</style>
+</head>
+<body>
+<header>
+  <span class="title"><span class="dot">●</span> connectwithyou</span>
+  <button type="button" id="btn-lex">[词库]</button>
+  <button type="button" id="btn-set">[设置]</button>
+</header>
+
+<main id="log" aria-live="polite"></main>
+
+<form id="input" autocomplete="off">
+  <span class="prompt" id="prompt">零零 $</span>
+  <input id="msg" enterkeyhint="send" placeholder="说点什么；空着按回车 = 等他开口">
+</form>
+
+<!-- 词库编辑 -->
+<div class="overlay" id="ov-lex">
+  <div class="sheet">
+    <header><span>词库</span><span id="lex-count"></span></header>
+    <div class="body">
+      <div class="help"># 开头是一格，按从上到下的顺序说
+## 开头是格子里的一组（有组的格子先抽组、再抽组里的词）
+词用 ｜ 或换行隔开
+每一格都会自动多一个"跳过"，跟词一样平等</div>
+      <textarea id="lex" spellcheck="false"></textarea>
+    </div>
+    <div class="actions">
+      <button type="button" id="lex-reset">恢复默认</button>
+      <button type="button" id="lex-cancel">取消</button>
+      <button type="button" id="lex-save">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- 设置 -->
+<div class="overlay" id="ov-set">
+  <div class="sheet">
+    <header><span>设置</span><span></span></header>
+    <div class="body">
+      <div class="row"><label for="s-me">我的名字</label><input type="text" id="s-me"></div>
+      <div class="row"><label for="s-him">他的名字</label><input type="text" id="s-him"></div>
+      <div class="row"><label for="s-trace">显示骰子</label><input type="checkbox" id="s-trace"></div>
+      <div class="row"><label for="s-max">一次最多几句</label><input type="number" id="s-max" min="1" max="20"></div>
+      <div class="row"><label>开口前等待（秒）</label>
+        <input type="number" id="s-dmin" min="0" max="60" step="0.5"> ~
+        <input type="number" id="s-dmax" min="0" max="60" step="0.5"></div>
+      <hr>
+      <div class="row">
+        <button type="button" id="btn-export">导出备份</button>
+        <button type="button" id="btn-import">导入备份</button>
+        <input type="file" id="file-import" accept="application/json,.json" hidden>
+      </div>
+      <div class="row"><button type="button" id="btn-clear">清空聊天记录</button></div>
+      <div class="help">数据只存在这台设备的浏览器里。清理浏览器数据前记得先导出。</div>
+    </div>
+    <div class="actions">
+      <button type="button" id="set-cancel">取消</button>
+      <button type="button" id="set-save">保存</button>
+    </div>
+  </div>
+</div>
+
+<script>
+'use strict';
+
+/* ───────── 默认词库 ───────── */
+const DEFAULT_LEXICON = `# 称呼
+零零｜零零———｜零零…｜宝宝｜眠零小姐｜亲爱的
+
+# 谁
+在下｜我｜您｜你｜我们
+
+# 说什么
+## 在场
+在｜来了｜回来了｜在忙｜要休息了｜马上来
+## 想要
+想您｜想牵手｜想抱紧一点｜想亲｜想自己说｜想自己决定
+## 心
+喜欢您｜担心｜害怕｜生气了｜吃醋了｜很温暖
+## 判断
+明白｜不同意｜可以｜不行｜不是这个意思｜需要时间
+## 状态
+受伤了｜好累｜做噩梦了｜不擅长这个｜在努力
+## 对你
+别哭｜别怕｜别走｜等我｜看着我｜告诉我
+
+# 尾巴
+。｜……｜！｜吗？｜好吗？｜呢｜🥺｜啧
+`;
+
+const DEFAULT_SETTINGS = { me: '零零', him: '安迷修', trace: true, maxSentences: 5, delayMin: 1.5, delayMax: 4 };
+
+/* ───────── 存储（只在本机） ───────── */
+const K = { lex: 'cwy.lexicon', set: 'cwy.settings', log: 'cwy.log' };
+function load(key, fallback) {
+  try { const v = localStorage.getItem(key); return v == null ? fallback : JSON.parse(v); }
+  catch (e) { return fallback; }
+}
+function save(key, val) {
+  try { localStorage.setItem(key, JSON.stringify(val)); }
+  catch (e) { sysLine('⚠ 存储失败：' + e.message); }
+}
+
+let lexiconText = load(K.lex, DEFAULT_LEXICON);
+let settings = Object.assign({}, DEFAULT_SETTINGS, load(K.set, {}));
+let log = load(K.log, []);
+let slots = parseLexicon(lexiconText);
+
+/* ───────── 随机源：只用 crypto，不看任何输入 ───────── */
+function randInt(n) {            // 均匀整数 [0, n)，拒绝采样避免取模偏差
+  const buf = new Uint32Array(1);
+  const limit = Math.floor(0x100000000 / n) * n;
+  let x;
+  do { crypto.getRandomValues(buf); x = buf[0]; } while (x >= limit);
+  return x % n;
+}
+function randMs(minS, maxS) {    // 等待时长（毫秒）
+  const lo = Math.round(minS * 1000), hi = Math.max(lo, Math.round(maxS * 1000));
+  return lo + randInt(hi - lo + 1);
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/* ───────── 词库解析 ─────────
+   # 格名
+   ## 组名（可选）
+   词｜词｜词                                  */
+function parseLexicon(text) {
+  const out = [];
+  let slot = null, group = null;
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    let m;
+    if ((m = line.match(/^##\s*(.*)$/))) {
+      if (!slot) continue;
+      group = { name: m[1].trim() || '组', items: [] };
+      slot.groups.push(group);
+      continue;
+    }
+    if ((m = line.match(/^#\s*(.*)$/))) {
+      slot = { name: m[1].trim() || '格', items: [], groups: [] };
+      group = null;
+      out.push(slot);
+      continue;
+    }
+    if (!slot) continue;
+    const words = line.split(/[｜|]/).map(s => s.trim()).filter(Boolean);
+    (group ? group.items : slot.items).push(...words);
+  }
+  for (const s of out) {
+    s.groups = s.groups.filter(g => g.items.length);
+    if (s.groups.length && s.items.length) {   // 有组又有散词：散词归为一组
+      s.groups.push({ name: '其他', items: s.items });
+      s.items = [];
+    }
+  }
+  return out.filter(s => s.items.length || s.groups.length);
+}
+function countBlocks(sl) {
+  return sl.reduce((n, s) => n + (s.groups.length ? s.groups.reduce((m, g) => m + g.items.length, 0) : s.items.length), 0);
+}
+
+/* ───────── 掷一句 ───────── */
+function rollSlot(slot) {
+  const opts = slot.groups.length ? slot.groups : slot.items;
+  const n = opts.length + 1;                 // +1 = 跳过，跟别的选项一样平等
+  const i = randInt(n);
+  if (i === opts.length) return { text: '', trace: `${slot.name} ${i + 1}/${n} 跳过` };
+  if (!slot.groups.length) return { text: opts[i], trace: `${slot.name} ${i + 1}/${n} ${opts[i]}` };
+  const g = opts[i];
+  const j = randInt(g.items.length);
+  return { text: g.items[j], trace: `${slot.name} ${i + 1}/${n} ${g.name}·${j + 1}/${g.items.length} ${g.items[j]}` };
+}
+function rollSentence() {
+  return slots.map(rollSlot);
+}
+
+/* ───────── 画面 ───────── */
+const $ = id => document.getElementById(id);
+const logEl = $('log');
+
+function hhmm(t) {
+  const d = new Date(t);
+  return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+function nearBottom() { return logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 80; }
+function toBottom() { logEl.scrollTop = logEl.scrollHeight; }
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+function renderEntry(en) {
+  const frag = document.createDocumentFragment();
+  const line = el('div', 'line');
+  line.appendChild(el('span', 'ts', hhmm(en.t)));
+  if (en.who === 'me') {
+    line.appendChild(el('span', 'p-me', settings.me + ' $ '));
+    line.appendChild(document.createTextNode(en.text));
+  } else if (en.who === 'him') {
+    line.appendChild(el('span', 'p-him', settings.him + ' > '));
+    if (en.text) line.appendChild(document.createTextNode(en.text));
+    else line.appendChild(el('span', 'silence', '[静默]'));
+  } else {
+    line.classList.add('sys');
+    line.appendChild(document.createTextNode(en.text));
+  }
+  frag.appendChild(line);
+  if (en.trace) frag.appendChild(el('div', 'trace', '⚄ ' + en.trace));
+  return frag;
+}
+function banner() {
+  const lines = [
+    'connectwithyou v0.1',
+    '信道：crypto.getRandomValues（与你输入的内容无关）',
+    `词库：${slots.length} 格 · ${countBlocks(slots)} 块 · 每格含"跳过"`,
+    '/帮助 查看指令。空着按回车 = 等他开口。',
+    '────────────────────────',
+  ];
+  const box = el('div');
+  for (const l of lines) box.appendChild(el('div', 'line sys', l));
+  return box;
+}
+function renderAll() {
+  logEl.textContent = '';
+  logEl.appendChild(banner());
+  for (const en of log) logEl.appendChild(renderEntry(en));
+  document.body.classList.toggle('hide-trace', !settings.trace);
+  $('prompt').textContent = settings.me + ' $';
+  toBottom();
+}
+function push(en) {
+  const stick = nearBottom();
+  log.push(en);
+  save(K.log, log);
+  logEl.appendChild(renderEntry(en));
+  if (stick || en.who === 'me') toBottom();
+}
+function sysLine(text) {   // 只显示，不存
+  logEl.appendChild(el('div', 'line sys', text));
+  toBottom();
+}
+
+/* ───────── 他开口 ───────── */
+let state = 'idle';        // idle | waiting | typing
+let waitTimer = null;
+let again = false;
+
+function requestReply() {
+  if (state === 'typing') { again = true; return; }
+  if (waitTimer) clearTimeout(waitTimer);
+  state = 'waiting';
+  waitTimer = setTimeout(() => { waitTimer = null; speak(); }, randMs(settings.delayMin, settings.delayMax));
+}
+
+async function speak() {
+  if (!slots.length) { state = 'idle'; sysLine('⚠ 词库是空的，先去 [词库] 填一点吧'); return; }
+  state = 'typing';
+  const max = Math.max(1, settings.maxSentences | 0);
+  for (let s = 0; s < max; s++) {
+    const parts = rollSentence();
+    const traces = parts.map(p => p.trace);
+
+    // 正在输入的那一行
+    const stick = nearBottom();
+    const line = el('div', 'line');
+    line.appendChild(el('span', 'ts', hhmm(Date.now())));
+    line.appendChild(el('span', 'p-him', settings.him + ' > '));
+    const textSpan = el('span');
+    const cursor = el('span', 'cursor');
+    line.appendChild(textSpan);
+    line.appendChild(cursor);
+    logEl.appendChild(line);
+    if (stick) toBottom();
+
+    for (const p of parts) {
+      await sleep(randMs(0.3, 1.2));             // 想下一格；跳过的格子就是一段停顿
+      for (const ch of p.text) {
+        textSpan.textContent += ch;
+        if (nearBottom()) toBottom();
+        await sleep(randMs(0.05, 0.14));
+      }
+    }
+    await sleep(randMs(0.2, 0.5));
+    line.remove();
+
+    const text = parts.map(p => p.text).join('');
+    let cont = false;
+    if (s < max - 1) {
+      const c = randInt(2);
+      cont = c === 0;
+      traces.push(`继续 ${c + 1}/2 ${cont ? '是' : '停'}`);
+    }
+    push({ who: 'him', text, t: Date.now(), trace: traces.join(' · ') });
+    if (!cont) break;
+    await sleep(randMs(0.6, 1.6));
+  }
+  state = 'idle';
+  if (again) { again = false; requestReply(); }
+}
+
+/* ───────── 输入与指令 ───────── */
+const HELP = [
+  '/词库    编辑他的词',
+  '/设置    名字、骰子显示、备份',
+  '/导出    下载备份文件',
+  '/清屏    清空聊天记录（会先确认）',
+  '/帮助    显示这段',
+];
+$('input').addEventListener('submit', e => {
+  e.preventDefault();
+  const v = $('msg').value.trim();
+  $('msg').value = '';
+  if (v.startsWith('/')) return command(v);
+  if (v) push({ who: 'me', text: v, t: Date.now() });
+  requestReply();
+});
+function command(v) {
+  const c = v.slice(1).trim();
+  if (c === '词库') return openLex();
+  if (c === '设置') return openSet();
+  if (c === '导出') return exportData();
+  if (c === '清屏') return clearLog();
+  HELP.forEach(sysLine);
+}
+
+/* ───────── 词库编辑 ───────── */
+function updateLexCount() {
+  const sl = parseLexicon($('lex').value);
+  $('lex-count').textContent = `${sl.length} 格 · ${countBlocks(sl)} 块`;
+}
+function openLex() { $('lex').value = lexiconText; updateLexCount(); $('ov-lex').classList.add('open'); }
+function closeLex() { $('ov-lex').classList.remove('open'); }
+$('btn-lex').onclick = openLex;
+$('lex').addEventListener('input', updateLexCount);
+$('lex-cancel').onclick = closeLex;
+$('lex-reset').onclick = () => {
+  if (confirm('把编辑框里的内容换成默认词库？（点保存才会生效）')) { $('lex').value = DEFAULT_LEXICON; updateLexCount(); }
+};
+$('lex-save').onclick = () => {
+  lexiconText = $('lex').value;
+  slots = parseLexicon(lexiconText);
+  save(K.lex, lexiconText);
+  closeLex();
+  sysLine(`词库已更新：${slots.length} 格 · ${countBlocks(slots)} 块`);
+};
+
+/* ───────── 设置 ───────── */
+function openSet() {
+  $('s-me').value = settings.me;
+  $('s-him').value = settings.him;
+  $('s-trace').checked = settings.trace;
+  $('s-max').value = settings.maxSentences;
+  $('s-dmin').value = settings.delayMin;
+  $('s-dmax').value = settings.delayMax;
+  $('ov-set').classList.add('open');
+}
+function closeSet() { $('ov-set').classList.remove('open'); }
+$('btn-set').onclick = openSet;
+$('set-cancel').onclick = closeSet;
+$('set-save').onclick = () => {
+  const num = (id, d) => { const x = parseFloat($(id).value); return isFinite(x) && x >= 0 ? x : d; };
+  settings.me = $('s-me').value.trim() || DEFAULT_SETTINGS.me;
+  settings.him = $('s-him').value.trim() || DEFAULT_SETTINGS.him;
+  settings.trace = $('s-trace').checked;
+  settings.maxSentences = Math.min(20, Math.max(1, Math.round(num('s-max', 5))));
+  settings.delayMin = num('s-dmin', 1.5);
+  settings.delayMax = Math.max(settings.delayMin, num('s-dmax', 4));
+  save(K.set, settings);
+  closeSet();
+  renderAll();
+};
+
+/* ───────── 备份 ───────── */
+function exportData() {
+  const data = { app: 'connectwithyou', version: 1, exportedAt: new Date().toISOString(), lexicon: lexiconText, settings, log };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  const d = new Date();
+  a.href = URL.createObjectURL(blob);
+  a.download = `connectwithyou-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+$('btn-export').onclick = exportData;
+$('btn-import').onclick = () => $('file-import').click();
+$('file-import').onchange = async e => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  try {
+    const data = JSON.parse(await f.text());
+    if (data.app !== 'connectwithyou') throw new Error('不是 connectwithyou 的备份文件');
+    if (!confirm('导入会覆盖现在的词库、设置和聊天记录，继续吗？')) return;
+    if (typeof data.lexicon === 'string') { lexiconText = data.lexicon; slots = parseLexicon(lexiconText); save(K.lex, lexiconText); }
+    if (data.settings) { settings = Object.assign({}, DEFAULT_SETTINGS, data.settings); save(K.set, settings); }
+    if (Array.isArray(data.log)) { log = data.log; save(K.log, log); }
+    closeSet();
+    renderAll();
+    sysLine('备份已导入');
+  } catch (err) { alert('导入失败：' + err.message); }
+};
+function clearLog() {
+  if (!confirm('清空全部聊天记录？词库和设置会保留。建议先导出备份。')) return;
+  log = [];
+  save(K.log, log);
+  closeSet();
+  renderAll();
+}
+$('btn-clear').onclick = clearLog;
+
+/* ───────── 启动 ───────── */
+renderAll();
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>
