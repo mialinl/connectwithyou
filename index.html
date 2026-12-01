@@ -26,7 +26,10 @@
     --font: "SF Mono", ui-monospace, Menlo, Consolas, "Noto Sans Mono CJK SC", "PingFang SC", monospace;
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); }
+  html, body { margin: 0; height: 100%; color: var(--fg); }
+  html { background: var(--panel); }   /* 万一底下还有缝，看起来也是输入栏的延伸 */
+  body { background: var(--bg); }
+  body.ios-app { bottom: auto; height: var(--app-h); }
   body {
     font: 15px/1.6 var(--font);
     display: flex; flex-direction: column;
@@ -539,6 +542,17 @@ function clearLog() {
 $('btn-clear').onclick = clearLog;
 
 /* ───────── 启动 ───────── */
+// iOS 主屏幕模式下，黑色透明状态栏会让视口短一截，底下留缝；直接按屏幕高度撑满
+if (navigator.standalone) {
+  const fit = () => {
+    const portrait = window.matchMedia('(orientation: portrait)').matches;
+    const h = portrait ? Math.max(screen.width, screen.height) : Math.min(screen.width, screen.height);
+    document.documentElement.style.setProperty('--app-h', h + 'px');
+    document.body.classList.add('ios-app');
+  };
+  fit();
+  window.addEventListener('orientationchange', () => setTimeout(fit, 300));
+}
 renderAll();
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
