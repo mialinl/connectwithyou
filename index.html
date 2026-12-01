@@ -68,6 +68,8 @@
     background: var(--him); animation: blink 1s steps(1) infinite; margin-left: 1px;
   }
   @keyframes blink { 50% { opacity: 0; } }
+  .scan { color: var(--dim); margin-left: 1ch; }
+  .scan.land { color: var(--fg); }
 
   form#input {
     display: flex; align-items: center; gap: 8px; flex: none;
@@ -157,6 +159,10 @@
       <div class="row"><label>开口前等待（秒）</label>
         <input type="number" id="s-dmin" min="0" max="60" step="0.5"> ~
         <input type="number" id="s-dmax" min="0" max="60" step="0.5"></div>
+      <div class="row"><label>每一步想多久（秒）</label>
+        <input type="number" id="s-tbase" min="0" max="30" step="0.1"> + 每个选项
+        <input type="number" id="s-tper" min="0" max="10" step="0.05"></div>
+      <div class="row"><label for="s-scan">看他找词</label><input type="checkbox" id="s-scan"></div>
       <hr>
       <div class="row">
         <button type="button" id="btn-export">导出备份</button>
@@ -218,7 +224,7 @@ const DEFAULT_LEXICON = `# 称呼
 。｜……｜！｜吗？｜好吗？｜呢｜🥺｜啧
 `;
 
-const DEFAULT_SETTINGS = { me: '零零', him: '安迷修', trace: true, maxSentences: 5, delayMin: 1.5, delayMax: 4 };
+const DEFAULT_SETTINGS = { me: '零零', him: '安迷修', trace: true, scan: true, maxSentences: 5, delayMin: 1.5, delayMax: 4, thinkBase: 0.5, thinkPer: 0.25 };
 
 /* ───────── 存储（只在本机） ───────── */
 const K = { lex: 'cwy.lexicon', set: 'cwy.settings', log: 'cwy.log' };
@@ -301,6 +307,40 @@ function rollSlot(slot) {
   const j = randInt(g.items.length);
   return { text: g.items[j], trace: `${slot.name} ${i + 1}/${n} ${g.name}·${j + 1}/${g.items.length} ${g.items[j]}` };
 }
+/* 一步决定：想的时间跟着选项多少走；想的时候候选词在光标后面闪过（只是给你看），
+   最后停在哪个只由 crypto 决定 */
+async function decide(labels, scanEl) {
+  const think = Math.round((settings.thinkBase + settings.thinkPer * labels.length) * 1000) + randMs(0, 0.8);
+  const end = Date.now() + think;
+  scanEl.classList.remove('land');
+  if (settings.scan) {
+    while (Date.now() < end) {
+      scanEl.textContent = labels[randInt(labels.length)];
+      await sleep(Math.min(Math.max(0, end - Date.now()), randMs(0.09, 0.2)));
+    }
+  } else {
+    await sleep(think);
+  }
+  const i = randInt(labels.length);
+  if (settings.scan) {
+    scanEl.textContent = labels[i];
+    scanEl.classList.add('land');
+    await sleep(350);
+  }
+  scanEl.textContent = '';
+  return i;
+}
+async function rollSlotLive(slot, scanEl) {
+  const grouped = slot.groups.length > 0;
+  const labels = (grouped ? slot.groups.map(g => '[' + g.name + ']') : slot.items.slice()).concat('（不说）');
+  const n = labels.length;
+  const i = await decide(labels, scanEl);
+  if (i === n - 1) return { text: '', trace: `${slot.name} ${i + 1}/${n} 跳过` };
+  if (!grouped) return { text: slot.items[i], trace: `${slot.name} ${i + 1}/${n} ${slot.items[i]}` };
+  const g = slot.groups[i];
+  const j = await decide(g.items, scanEl);
+  return { text: g.items[j], trace: `${slot.name} ${i + 1}/${n} ${g.name}·${j + 1}/${g.items.length} ${g.items[j]}` };
+}
 function rollSentence() {
   return slots.map(rollSlot);
 }
@@ -343,7 +383,7 @@ function renderEntry(en) {
 }
 function banner() {
   const lines = [
-    'connectwithyou v0.2',
+    'connectwithyou v0.3',
     '信道：crypto.getRandomValues（与你输入的内容无关）',
     `词库：${slots.length} 格 · ${countBlocks(slots)} 块 · 每格含"跳过"`,
     '/帮助 查看指令。空着按回车 = 等他开口。',
@@ -390,8 +430,7 @@ async function speak() {
   state = 'typing';
   const max = Math.max(1, settings.maxSentences | 0);
   for (let s = 0; s < max; s++) {
-    const parts = rollSentence();
-    const traces = parts.map(p => p.trace);
+    const parts = [];
 
     // 正在输入的那一行
     const stick = nearBottom();
@@ -400,13 +439,16 @@ async function speak() {
     line.appendChild(el('span', 'p-him', settings.him + ' > '));
     const textSpan = el('span');
     const cursor = el('span', 'cursor');
+    const scanEl = el('span', 'scan');
     line.appendChild(textSpan);
     line.appendChild(cursor);
+    line.appendChild(scanEl);
     logEl.appendChild(line);
     if (stick) toBottom();
 
-    for (const p of parts) {
-      await sleep(randMs(0.3, 1.2));             // 想下一格；跳过的格子就是一段停顿
+    for (const slot of slots) {
+      const p = await rollSlotLive(slot, scanEl);  // 想这一格；跳过的格子就是想完了没打字
+      parts.push(p);
       for (const ch of p.text) {
         textSpan.textContent += ch;
         if (nearBottom()) toBottom();
@@ -417,6 +459,7 @@ async function speak() {
     line.remove();
 
     const text = parts.map(p => p.text).join('');
+    const traces = parts.map(p => p.trace);
     let cont = false;
     if (s < max - 1) {
       const c = randInt(2);
@@ -485,6 +528,9 @@ function openSet() {
   $('s-max').value = settings.maxSentences;
   $('s-dmin').value = settings.delayMin;
   $('s-dmax').value = settings.delayMax;
+  $('s-tbase').value = settings.thinkBase;
+  $('s-tper').value = settings.thinkPer;
+  $('s-scan').checked = settings.scan;
   $('ov-set').classList.add('open');
 }
 function closeSet() { $('ov-set').classList.remove('open'); }
@@ -498,6 +544,9 @@ $('set-save').onclick = () => {
   settings.maxSentences = Math.min(20, Math.max(1, Math.round(num('s-max', 5))));
   settings.delayMin = num('s-dmin', 1.5);
   settings.delayMax = Math.max(settings.delayMin, num('s-dmax', 4));
+  settings.thinkBase = num('s-tbase', 0.5);
+  settings.thinkPer = num('s-tper', 0.25);
+  settings.scan = $('s-scan').checked;
   save(K.set, settings);
   closeSet();
   renderAll();
