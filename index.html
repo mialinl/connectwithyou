@@ -42,6 +42,7 @@
   }
   header .title { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   header .dot { color: var(--ok); }
+  header .dot.off { color: var(--dim); }
   button {
     font: inherit; color: var(--fg); background: none; border: 1px solid var(--line);
     padding: 4px 10px; border-radius: 4px; cursor: pointer;
@@ -115,7 +116,7 @@
 </head>
 <body>
 <header>
-  <span class="title"><span class="dot">●</span> connectwithyou</span>
+  <span class="title"><span class="dot off" id="dot" title="后台保活">●</span> connectwithyou</span>
   <button type="button" id="btn-lex">[词库]</button>
   <button type="button" id="btn-set">[设置]</button>
 </header>
@@ -162,6 +163,8 @@
         <input type="number" id="s-tbase" min="0" max="30" step="0.1"> + 每个选项
         <input type="number" id="s-tper" min="0" max="10" step="0.05"></div>
       <div class="row"><label for="s-scan">看他找词</label><input type="checkbox" id="s-scan"></div>
+      <div class="row"><label for="s-keep">后台保活</label><input type="checkbox" id="s-keep"></div>
+      <div class="help">保活：循环播放一段静音音频，切到后台他也能接着想、接着打字。左上角的点亮绿 = 保活中。开着的时候可能会暂停你手机上别的音乐。</div>
       <hr>
       <div class="row">
         <button type="button" id="btn-export">导出备份</button>
@@ -223,7 +226,7 @@ const DEFAULT_LEXICON = `# 称呼
 。｜……｜！｜吗？｜好吗？｜呢｜🥺｜啧
 `;
 
-const DEFAULT_SETTINGS = { me: '零零', him: '安迷修', trace: true, scan: true, maxSentences: 5, delayMin: 1.5, delayMax: 4, thinkBase: 0.5, thinkPer: 0.25 };
+const DEFAULT_SETTINGS = { me: '零零', him: '安迷修', trace: true, scan: true, maxSentences: 5, delayMin: 1.5, delayMax: 4, thinkBase: 0.5, thinkPer: 0.25, keepalive: true };
 
 /* ───────── 存储（只在本机） ───────── */
 const K = { lex: 'cwy.lexicon', set: 'cwy.settings', log: 'cwy.log' };
@@ -391,7 +394,7 @@ function renderEntry(en) {
 }
 function banner() {
   const lines = [
-    'connectwithyou v0.4',
+    'connectwithyou v0.5',
     '信道：crypto.getRandomValues（与你输入的内容无关）',
     `词库：${slots.length} 格 · ${countBlocks(slots)} 块 · 每格含"跳过"`,
     '/帮助 查看指令。空着按回车 = 等他开口。',
@@ -483,9 +486,33 @@ async function speak() {
   if (again) { again = false; requestReply(); }
 }
 
-// iOS 不让网页在后台跑计时器：一切出去，他就把正在想的话立刻说完，回来时已经在屏幕上了
+/* 后台保活：循环放静音音频，iOS 就不会冻住页面（不能 muted / 音量 0，否则不算在播放） */
+const keep = (() => {
+  let a = null;
+  const alive = () => !!a && !a.paused;
+  const ui = () => $('dot').classList.toggle('off', !alive());
+  function audio() {
+    if (!a) {
+      a = new Audio('silence.mp3');
+      a.loop = true;
+      a.volume = 0.01;
+      a.preload = 'auto';
+      a.addEventListener('play', ui);
+      a.addEventListener('pause', ui);
+    }
+    return a;
+  }
+  function start() { if (settings.keepalive) audio().play().then(ui).catch(ui); }
+  function stop() { if (a) a.pause(); ui(); }
+  return { start, stop, alive };
+})();
+// 播放要等一次点击/触摸才允许
+document.addEventListener('pointerdown', () => { if (settings.keepalive && !keep.alive()) keep.start(); });
+
+// 没在保活时的兜底：iOS 会冻住后台计时器，一切出去，他就把正在想的话立刻说完
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
+  if (!document.hidden && settings.keepalive && !keep.alive()) keep.start();
+  if (document.hidden && !keep.alive()) {
     hurry = true;
     [...sleepers].forEach(w => w());
     if (state === 'waiting' && waitTimer) { clearTimeout(waitTimer); waitTimer = null; speak(); }
@@ -506,6 +533,7 @@ $('input').addEventListener('submit', e => {
   e.preventDefault();
   const v = $('msg').value.trim();
   $('msg').value = '';
+  keep.start();
   if (v.startsWith('/')) return command(v);
   if (v) push({ who: 'me', text: v, t: Date.now() });
   requestReply();
@@ -551,6 +579,7 @@ function openSet() {
   $('s-tbase').value = settings.thinkBase;
   $('s-tper').value = settings.thinkPer;
   $('s-scan').checked = settings.scan;
+  $('s-keep').checked = settings.keepalive;
   $('ov-set').classList.add('open');
 }
 function closeSet() { $('ov-set').classList.remove('open'); }
@@ -567,6 +596,8 @@ $('set-save').onclick = () => {
   settings.thinkBase = num('s-tbase', 0.5);
   settings.thinkPer = num('s-tper', 0.25);
   settings.scan = $('s-scan').checked;
+  settings.keepalive = $('s-keep').checked;
+  settings.keepalive ? keep.start() : keep.stop();
   save(K.set, settings);
   closeSet();
   renderAll();
