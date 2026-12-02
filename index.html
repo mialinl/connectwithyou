@@ -4,11 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>connectwithyou</title>
-<meta name="theme-color" content="#0b0f14">
-<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#f5f3ee" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0f14" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="传讯">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
@@ -23,7 +24,21 @@
     --me: #5aa9e6;      /* 深海蓝 */
     --him: #d19a66;     /* 棕 */
     --ok: #7ec699;
+    --scrim: rgba(0,0,0,.6);
     --font: "SF Mono", ui-monospace, Menlo, Consolas, "Noto Sans Mono CJK SC", "PingFang SC", monospace;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f3ee;
+      --panel: #ebe8e1;
+      --line: #d6d2c8;
+      --fg: #2a2f36;
+      --dim: #8b8f96;
+      --me: #1f6aa8;
+      --him: #9a5a26;
+      --ok: #2f8a57;
+      --scrim: rgba(40,35,30,.35);
+    }
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; color: var(--fg); overflow: hidden; }
@@ -86,7 +101,7 @@
 
   .overlay {
     position: fixed; left: 0; right: 0; top: var(--vv-top, 0); height: var(--vv-h, 100%);
-    background: rgba(0,0,0,.6); display: none;
+    background: var(--scrim); display: none;
     align-items: stretch; justify-content: center; padding: env(safe-area-inset-top) 0 0;
   }
   .overlay.open { display: flex; }
@@ -234,7 +249,7 @@ const DEFAULT_LEXICON = `# 称呼
 。｜……｜！｜吗？｜好吗？｜呢｜🥺｜啧
 `;
 
-const VERSION = 'v0.9';
+const VERSION = 'v0.10';
 const DEFAULT_SETTINGS = { me: '零零', him: '安迷修', trace: true, scan: true, maxSentences: 5, delayMin: 1.5, delayMax: 4, thinkBase: 0.5, thinkPer: 0.25, keepalive: true };
 
 /* ───────── 存储（只在本机） ───────── */
