@@ -234,6 +234,7 @@ const DEFAULT_LEXICON = `# 称呼
 。｜……｜！｜吗？｜好吗？｜呢｜🥺｜啧
 `;
 
+const VERSION = 'v0.9';
 const DEFAULT_SETTINGS = { me: '零零', him: '安迷修', trace: true, scan: true, maxSentences: 5, delayMin: 1.5, delayMax: 4, thinkBase: 0.5, thinkPer: 0.25, keepalive: true };
 
 /* ───────── 存储（只在本机） ───────── */
@@ -404,7 +405,7 @@ function renderEntry(en) {
 }
 function banner() {
   const lines = [
-    'connectwithyou v0.8',
+    'connectwithyou ' + VERSION,
     '信道：crypto.getRandomValues（与你输入的内容无关）',
     `词库：${slots.length} 格 · ${countBlocks(slots)} 块 · 每格含"跳过"`,
     '/帮助 查看指令。空着按回车 = 等他开口。',
@@ -582,6 +583,8 @@ document.addEventListener('pointerdown', () => { if (settings.keepalive && !keep
 
 // 没在保活时的兜底：iOS 会冻住后台计时器，一切出去，他就把正在想的话立刻说完
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = Date.now();
+  else if (hiddenAt && Date.now() - hiddenAt > 30 * 60 * 1000) versionLine();   // 离开超过半小时，回来报一次
   if (!document.hidden) { visibleSince = Date.now(); lastTick = Date.now(); beat(); }
   if (!document.hidden && settings.keepalive && !keep.alive()) keep.start();
   if (document.hidden && !keep.alive()) {
@@ -735,6 +738,14 @@ if (window.visualViewport) {
   fit();
 }
 renderAll();
+// 打开时在最底下报一次版本（聊多了顶上那段就看不到了）；只显示不存
+let hiddenAt = 0;
+function versionLine() {
+  const d = new Date();
+  const p2 = n => String(n).padStart(2, '0');
+  sysLine(`── connectwithyou ${VERSION} · ${p2(d.getMonth() + 1)}/${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())} ──`);
+}
+if (log.length) versionLine();
 // 上次有话没回完（页面被关掉或重开了）：接着回
 try { if (localStorage.getItem(PENDING)) requestReply(); } catch (e) {}
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
