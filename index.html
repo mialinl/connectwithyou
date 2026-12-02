@@ -74,6 +74,7 @@
   .line { white-space: pre-wrap; word-break: break-word; margin: 2px 0; }
   .ts { color: var(--dim); font-size: 12px; margin-right: 6px; }
   .p-me { color: var(--me); }
+  .me-right .line.me { text-align: right; }
   .p-him { color: var(--him); }
   .sys { color: var(--dim); }
   .silence { color: var(--dim); font-style: italic; }
@@ -188,6 +189,7 @@
         <input type="number" id="s-tper" min="0" max="10" step="0.05"></div>
       <div class="row"><label for="s-scan">看他找词</label><input type="checkbox" id="s-scan"></div>
       <div class="row"><label for="s-keep">后台保活</label><input type="checkbox" id="s-keep"></div>
+      <div class="row"><label for="s-right">我的消息靠右</label><input type="checkbox" id="s-right"></div>
       <div class="help">保活：循环播放一段静音音频，切到后台他也能接着想、接着打字。左上角的点亮绿 = 保活中。开着的时候可能会暂停你手机上别的音乐。</div>
       <hr>
       <div class="row">
@@ -253,8 +255,8 @@ const DEFAULT_LEXICON = `# 称呼
 ，｜……｜——
 `;
 
-const VERSION = 'v0.12';
-const DEFAULT_SETTINGS = { me: '零零', him: '安迷修', trace: true, scan: true, maxSentences: 5, delayMin: 1.5, delayMax: 4, thinkBase: 0.5, thinkPer: 0.25, keepalive: true };
+const VERSION = 'v0.13';
+const DEFAULT_SETTINGS = { me: '零零', him: '安迷修', trace: true, scan: true, maxSentences: 5, delayMin: 1.5, delayMax: 4, thinkBase: 0.5, thinkPer: 0.25, keepalive: true, meRight: true };
 
 /* ───────── 存储（只在本机） ───────── */
 const K = { lex: 'cwy.lexicon', set: 'cwy.settings', log: 'cwy.log' };
@@ -410,6 +412,7 @@ function renderEntry(en) {
   const line = el('div', 'line');
   line.appendChild(el('span', 'ts', hhmm(en.t)));
   if (en.who === 'me') {
+    line.classList.add('me');
     line.appendChild(el('span', 'p-me', settings.me + ' $ '));
     line.appendChild(document.createTextNode(en.text));
   } else if (en.who === 'him') {
@@ -441,6 +444,7 @@ function renderAll() {
   logEl.appendChild(banner());
   for (const en of log) logEl.appendChild(renderEntry(en));
   document.body.classList.toggle('hide-trace', !settings.trace);
+  document.body.classList.toggle('me-right', settings.meRight);
   $('prompt').textContent = settings.me + ' $';
   toBottom();
 }
@@ -468,7 +472,7 @@ const PENDING = 'cwy.pending';   // 有话没回完：重开页面时接着回
 
 function requestReply() {
   try { localStorage.setItem(PENDING, '1'); } catch (e) {}
-  if (state === 'typing') { again = true; return; }
+  if (state === 'typing') return;   // 他正在说：这一轮接着说完，不再额外排一轮（想让他再开口就空着按回车）
   if (hurry) { state = 'waiting'; speak(); return; }
   if (waitTimer) clearTimeout(waitTimer);
   state = 'waiting';
@@ -695,6 +699,7 @@ function openSet() {
   $('s-tper').value = settings.thinkPer;
   $('s-scan').checked = settings.scan;
   $('s-keep').checked = settings.keepalive;
+  $('s-right').checked = settings.meRight;
   $('ov-set').classList.add('open');
 }
 function closeSet() { $('ov-set').classList.remove('open'); }
@@ -712,6 +717,7 @@ $('set-save').onclick = () => {
   settings.thinkPer = num('s-tper', 0.25);
   settings.scan = $('s-scan').checked;
   settings.keepalive = $('s-keep').checked;
+  settings.meRight = $('s-right').checked;
   settings.keepalive ? keep.start() : keep.stop();
   save(K.set, settings);
   closeSet();
