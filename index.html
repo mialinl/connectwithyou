@@ -162,7 +162,8 @@
 # 开头是一格，按从上到下的顺序说
 ## 开头是格子里的一组（有组的格子先抽组、再抽组里的词）
 词用 ｜ 或换行隔开
-每一格都会自动多一个"跳过"，跟词一样平等</div>
+每一格都会自动多一个"跳过"，跟词一样平等
+名叫「间隔」的格不按顺序，插在每两块中间（比如放 ，｜……｜——）；最后一格前面不插</div>
       <textarea id="lex" spellcheck="false"></textarea>
       <div class="row"><button type="button" id="lex-reset">恢复默认</button></div>
       <div class="kb-room" aria-hidden="true"></div>
@@ -247,9 +248,12 @@ const DEFAULT_LEXICON = `# 称呼
 
 # 尾巴
 。｜……｜！｜吗？｜好吗？｜呢｜🥺｜啧
+
+# 间隔
+，｜……｜——
 `;
 
-const VERSION = 'v0.10';
+const VERSION = 'v0.11';
 const DEFAULT_SETTINGS = { me: '零零', him: '安迷修', trace: true, scan: true, maxSentences: 5, delayMin: 1.5, delayMax: 4, thinkBase: 0.5, thinkPer: 0.25, keepalive: true };
 
 /* ───────── 存储（只在本机） ───────── */
@@ -329,6 +333,8 @@ function parseLexicon(text) {
   }
   return out.filter(s => s.items.length || s.groups.length);
 }
+const isGap = sl => sl.name === '间隔';            // 名叫「间隔」的格不排队，插在两块之间
+const isPunct = c => /[\p{P}\p{S}]/u.test(c || '');
 function countBlocks(sl) {
   return sl.reduce((n, s) => n + (s.groups.length ? s.groups.reduce((m, g) => m + g.items.length, 0) : s.items.length), 0);
 }
@@ -422,7 +428,7 @@ function banner() {
   const lines = [
     'connectwithyou ' + VERSION,
     '信道：crypto.getRandomValues（与你输入的内容无关）',
-    `词库：${slots.length} 格 · ${countBlocks(slots)} 块 · 每格含"跳过"`,
+    `词库：${slots.filter(sl => !isGap(sl)).length} 格${slots.some(isGap) ? ' + 间隔' : ''} · ${countBlocks(slots)} 块 · 每格含"跳过"`,
     '/帮助 查看指令。空着按回车 = 等他开口。',
     '────────────────────────',
   ];
@@ -498,11 +504,24 @@ async function speak() {
       typingLine = line;
       if (stick) toBottom();
 
-      for (const slot of slots) {
+      const seq = slots.filter(sl => !isGap(sl));
+      const gap = slots.find(isGap);
+      for (const [k, slot] of seq.entries()) {
         const p = await rollSlotLive(slot, scanEl);  // 想这一格；跳过的格子就是想完了没打字
         live();
+        let text = p.text;
+        // 「间隔」骰子：插在已经说出口的上一块和这一块之间。
+        // 最后一格前面不插（留给尾巴），两边已经有标点也不插
+        const before = textSpan.textContent;
+        const last = k === seq.length - 1;
+        if (gap && !last && text && before && !isPunct([...before].pop()) && !isPunct([...text][0])) {
+          const g = await rollSlotLive(gap, scanEl);
+          live();
+          parts.push(g);
+          text = g.text + text;
+        }
         parts.push(p);
-        for (const ch of p.text) {
+        for (const ch of text) {
           textSpan.textContent += ch;
           beat();
           if (nearBottom()) toBottom();
