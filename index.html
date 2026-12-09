@@ -126,6 +126,27 @@
     outline: none;
   }
   .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .tabs button.on { color: var(--fg); border-color: var(--fg); }
+  .lx-slots { display: flex; flex-direction: column; gap: 10px; }
+  .lx-slot { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; background: var(--panel); }
+  .lx-head { display: flex; align-items: center; gap: 6px; }
+  .lx-head .lx-name { flex: 1; min-width: 0; cursor: pointer; }
+  .lx-slot > .lx-head .lx-name { color: var(--him); }
+  .lx-group > .lx-head .lx-name { color: var(--me); }
+  .lx-head button { border: none; padding: 2px 6px; color: var(--dim); font-size: 13px; }
+  .h { color: var(--dim); cursor: grab; touch-action: none; padding: 2px 6px 2px 0; user-select: none; -webkit-user-select: none; }
+  .lx-groups { display: flex; flex-direction: column; gap: 4px; }
+  .lx-group { margin: 6px 0 0 2px; padding-left: 8px; border-left: 2px solid var(--line); }
+  .lx-wordrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0 2px; }
+  .lx-words { display: contents; }
+  .chip {
+    border: 1px solid var(--line); border-radius: 4px; padding: 3px 9px; background: var(--bg); cursor: pointer;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  }
+  .chip.add { color: var(--dim); border-style: dashed; }
+  .lx-note { color: var(--dim); font-size: 12px; }
+  .sortable-ghost { opacity: .35; }
+  .sortable-chosen.chip { border-color: var(--him); }
   .row label { min-width: 8em; color: var(--dim); }
   .row input[type=text], .row input[type=number] {
     font: inherit; font-size: 16px; color: var(--fg); background: var(--panel);
@@ -154,20 +175,35 @@
 <div class="overlay" id="ov-lex">
   <div class="sheet">
     <header>
-      <span>词库</span>
+      <span>词库 <span id="lex-count"></span></span>
       <span class="row" style="gap:8px">
         <button type="button" id="lex-cancel">取消</button>
         <button type="button" id="lex-save">保存</button>
       </span>
     </header>
     <div class="body lex-body">
-      <div class="help"><span id="lex-count"></span>
-# 开头是一格，按从上到下的顺序说
+      <div class="row tabs">
+        <button type="button" id="tab-card" class="on">卡片</button>
+        <button type="button" id="tab-text">文本</button>
+        <span style="flex:1"></span>
+        <button type="button" id="lex-export">导出</button>
+        <button type="button" id="lex-import">导入</button>
+        <input type="file" id="lex-file" accept=".json,.txt,application/json,text/plain" hidden>
+      </div>
+      <div id="lex-cards">
+        <div class="help">一格一张卡，从上到下就是他说话的顺序。按住 ⋮⋮ 拖格子和组；长按一个词可以拖到别处。
+点名字改名，点词改词（清空 = 删掉）。名叫「间隔」的格不排队，插在每两块中间。</div>
+        <div class="lx-slots" id="lx-slots"></div>
+        <div class="row" style="margin-top:10px"><button type="button" id="lx-add-slot">＋ 新的一格</button></div>
+      </div>
+      <div id="lex-textwrap" hidden>
+        <div class="help"># 开头是一格，按从上到下的顺序说
 ## 开头是格子里的一组（有组的格子先抽组、再抽组里的词）
 词用 ｜ 或换行隔开
 每一格都会自动多一个"跳过"，跟词一样平等
 名叫「间隔」的格不按顺序，插在每两块中间（比如放 ，｜……｜——）；最后一格前面不插</div>
-      <textarea id="lex" spellcheck="false"></textarea>
+        <textarea id="lex" spellcheck="false"></textarea>
+      </div>
       <div class="row"><button type="button" id="lex-reset">恢复默认</button></div>
       <div class="kb-room" aria-hidden="true"></div>
     </div>
@@ -219,6 +255,7 @@
   </div>
 </div>
 
+<script src="sortable.min.js"></script>
 <script>
 'use strict';
 
@@ -267,7 +304,7 @@ const DEFAULT_LEXICON = `# 称呼
 ，｜……｜——
 `;
 
-const VERSION = 'v0.15';
+const VERSION = 'v0.16';
 const DEFAULT_SETTINGS = { me: '零零', him: '安迷修', trace: true, scan: true, maxSentences: 5, delayMin: 1.5, delayMax: 4, thinkBase: 0.5, thinkPer: 0.25, keepalive: true, meRight: true, notify: false, poke: false, pokeMin: 30, pokeMax: 180, signal: true };
 
 /* ───────── 存储（只在本机） ───────── */
@@ -770,30 +807,221 @@ async function askYesNo(q) {
   }
 }
 
-/* ───────── 词库编辑 ───────── */
+/* ───────── 词库编辑 ─────────
+   卡片模式：画面就是数据，拖完、改完都从画面读回来；文本模式就是原来的 # / ## 写法 */
+function serializeLexicon(sl) {
+  const out = [];
+  for (const s of sl) {
+    out.push('# ' + s.name);
+    if (s.items.length) out.push(s.items.join('｜'));
+    for (const g of s.groups) { out.push('## ' + g.name); if (g.items.length) out.push(g.items.join('｜')); }
+    out.push('');
+  }
+  return out.join('\n').trim() + '\n';
+}
+let lexMode = 'card';
+const lxSlots = $('lx-slots');
+const sortables = [];
+function readCards() {
+  return [...lxSlots.children].map(sd => ({
+    name: sd.dataset.name,
+    items: [...sd.querySelectorAll(':scope > .lx-wordrow .chip:not(.add)')].map(c => c.textContent),
+    groups: [...sd.querySelectorAll(':scope > .lx-groups > .lx-group')].map(gd => ({
+      name: gd.dataset.name,
+      items: [...gd.querySelectorAll('.chip:not(.add)')].map(c => c.textContent),
+    })),
+  }));
+}
+function editCards(fn) { const m = readCards(); fn(m); drawCards(m); }
+function splitWords(t) { return String(t || '').split(/[｜|\n]/).map(x => x.trim()).filter(Boolean); }
+function wordRow(items, onAdd) {
+  const row = el('div', 'lx-wordrow');
+  const list = el('div', 'lx-words');
+  for (const w of items) list.appendChild(el('span', 'chip', w));
+  row.appendChild(list);
+  const add = el('span', 'chip add', '＋');
+  add.onclick = onAdd;
+  row.appendChild(add);
+  sortables.push(Sortable.create(row, {
+    group: 'words', draggable: '.chip:not(.add)', animation: 150,
+    delay: 250, delayOnTouchOnly: true, touchStartThreshold: 6,
+    onEnd: () => { document.querySelectorAll('.lx-wordrow').forEach(r => r.appendChild(r.querySelector('.chip.add'))); updateLexCount(); },
+  }));
+  return row;
+}
+function drawCards(model) {
+  sortables.splice(0).forEach(x => x.destroy());
+  lxSlots.textContent = '';
+  model.forEach(s => {
+    const sd = el('div', 'lx-slot');
+    const SI = () => [...lxSlots.children].indexOf(sd);   // 拖过以后位置会变，点的时候再算
+    sd.dataset.name = s.name;
+    const head = el('div', 'lx-head');
+    head.appendChild(el('span', 'h hs', '⋮⋮'));
+    const nm = el('span', 'lx-name', '# ' + s.name);
+    nm.onclick = () => { const v = prompt('这一格叫什么？', s.name); if (v && v.trim()) editCards(m => { m[SI()].name = v.trim(); }); };
+    head.appendChild(nm);
+    const addG = el('button', null, '＋组');
+    addG.type = 'button';
+    addG.onclick = () => {
+      const v = prompt('新的一组叫什么？');
+      if (!v || !v.trim()) return;
+      editCards(m => {
+        const t = m[SI()];
+        if (t.items.length) { t.groups.push({ name: '其他', items: t.items }); t.items = []; }
+        t.groups.push({ name: v.trim(), items: [] });
+      });
+    };
+    head.appendChild(addG);
+    const del = el('button', null, '✕');
+    del.type = 'button';
+    del.onclick = () => { if (confirm(`删掉「${s.name}」这一格和里面所有的词？`)) editCards(m => { m.splice(SI(), 1); }); };
+    head.appendChild(del);
+    sd.appendChild(head);
+    if (isGap(s)) sd.appendChild(el('div', 'lx-note', '不排队，插在两块之间'));
+
+    if (!s.groups.length) {
+      sd.appendChild(wordRow(s.items, () => {
+        const ws = splitWords(prompt(`往「${s.name}」加词（用 ｜ 隔开可以一次加好几个）`));
+        if (ws.length) editCards(m => { m[SI()].items.push(...ws); });
+      }));
+    }
+    const gwrap = el('div', 'lx-groups');
+    s.groups.forEach(g => {
+      const gd = el('div', 'lx-group');
+      const GI = () => { const sl = gd.closest('.lx-slot'); return [[...lxSlots.children].indexOf(sl), [...gd.parentNode.children].indexOf(gd)]; };
+      gd.dataset.name = g.name;
+      const gh = el('div', 'lx-head');
+      gh.appendChild(el('span', 'h hg', '⋮⋮'));
+      const gn = el('span', 'lx-name', '## ' + g.name);
+      gn.onclick = () => { const v = prompt('这一组叫什么？', g.name); if (v && v.trim()) editCards(m => { const [i, j] = GI(); m[i].groups[j].name = v.trim(); }); };
+      gh.appendChild(gn);
+      const gdel = el('button', null, '✕');
+      gdel.type = 'button';
+      gdel.onclick = () => { if (confirm(`删掉「${g.name}」这一组？`)) editCards(m => { const [i, j] = GI(); m[i].groups.splice(j, 1); }); };
+      gh.appendChild(gdel);
+      gd.appendChild(gh);
+      gd.appendChild(wordRow(g.items, () => {
+        const ws = splitWords(prompt(`往「${g.name}」加词（用 ｜ 隔开可以一次加好几个）`));
+        if (ws.length) editCards(m => { const [i, j] = GI(); m[i].groups[j].items.push(...ws); });
+      }));
+      gwrap.appendChild(gd);
+    });
+    sd.appendChild(gwrap);
+    sortables.push(Sortable.create(gwrap, { group: 'groups', handle: '.hg', animation: 150, onEnd: updateLexCount }));
+    lxSlots.appendChild(sd);
+  });
+  updateLexCount();
+}
+// 点词：改词；清空就是删掉（事件挂在外面一层，拖动后重画也不丢）
+lxSlots.addEventListener('click', e => {
+  const c = e.target.closest('.chip');
+  if (!c || c.classList.contains('add')) return;
+  const v = prompt('改这个词（清空 = 删掉）', c.textContent);
+  if (v === null) return;
+  const ws = splitWords(v);
+  if (!ws.length) c.remove();
+  else { c.textContent = ws[0]; ws.slice(1).reverse().forEach(w => c.after(el('span', 'chip', w))); }
+  updateLexCount();
+});
+Sortable.create(lxSlots, { handle: '.hs', draggable: '.lx-slot', animation: 150, onEnd: updateLexCount });
+$('lx-add-slot').onclick = () => {
+  const v = prompt('新的一格叫什么？（会加在最后；名叫「间隔」就是标点骰子）');
+  if (v && v.trim()) editCards(m => { m.push({ name: v.trim(), items: [], groups: [] }); });
+};
+
+function currentLexText() { return lexMode === 'card' ? serializeLexicon(readCards()) : $('lex').value; }
+function setLexMode(mode, text) {
+  lexMode = mode;
+  $('tab-card').classList.toggle('on', mode === 'card');
+  $('tab-text').classList.toggle('on', mode === 'text');
+  $('lex-cards').hidden = mode !== 'card';
+  $('lex-textwrap').hidden = mode !== 'text';
+  if (mode === 'card') drawCards(parseCardsKeepEmpty(text));
+  else { $('lex').value = text; growLex(); updateLexCount(); }
+}
+// 卡片模式里新建的空格子、空组也要留着（解析器会丢掉空的，这里不丢）
+function parseCardsKeepEmpty(text) {
+  const out = [];
+  let slot = null, group = null;
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    let m;
+    if ((m = line.match(/^##\s*(.*)$/))) { if (!slot) continue; group = { name: m[1].trim() || '组', items: [] }; slot.groups.push(group); continue; }
+    if ((m = line.match(/^#\s*(.*)$/))) { slot = { name: m[1].trim() || '格', items: [], groups: [] }; group = null; out.push(slot); continue; }
+    if (!slot) continue;
+    (group ? group.items : slot.items).push(...splitWords(line));
+  }
+  for (const s of out) if (s.groups.length && s.items.length) { s.groups.unshift({ name: '其他', items: s.items }); s.items = []; }
+  return out;
+}
+$('tab-card').onclick = () => { if (lexMode !== 'card') setLexMode('card', currentLexText()); };
+$('tab-text').onclick = () => { if (lexMode !== 'text') setLexMode('text', currentLexText()); };
+
 function updateLexCount() {
-  const sl = parseLexicon($('lex').value);
-  $('lex-count').textContent = `${sl.length} 格 · ${countBlocks(sl)} 块`;
+  const sl = parseLexicon(currentLexText());
+  $('lex-count').textContent = `· ${sl.length} 格 · ${countBlocks(sl)} 块`;
 }
 function growLex() {   // 编辑框跟着内容长高，自己不滚，滚的是外面那一层
   const t = $('lex');
   t.style.height = 'auto';
   t.style.height = t.scrollHeight + 2 + 'px';
 }
-function openLex() { $('lex').value = lexiconText; updateLexCount(); $('ov-lex').classList.add('open'); growLex(); }
+function openLex() { $('ov-lex').classList.add('open'); setLexMode(lexMode, lexiconText); }
 function closeLex() { $('ov-lex').classList.remove('open'); }
 $('btn-lex').onclick = openLex;
 $('lex').addEventListener('input', () => { updateLexCount(); growLex(); });
 $('lex-cancel').onclick = closeLex;
 $('lex-reset').onclick = () => {
-  if (confirm('把编辑框里的内容换成默认词库？（点保存才会生效）')) { $('lex').value = DEFAULT_LEXICON; updateLexCount(); growLex(); }
+  if (confirm('把编辑框里的内容换成默认词库？（点保存才会生效）')) setLexMode(lexMode, DEFAULT_LEXICON);
 };
 $('lex-save').onclick = () => {
-  lexiconText = $('lex').value;
+  lexiconText = serializeLexicon(parseLexicon(currentLexText()));
   slots = parseLexicon(lexiconText);
   save(K.lex, lexiconText);
   closeLex();
   sysLine(`词库已更新：${slots.length} 格 · ${countBlocks(slots)} 块`);
+};
+
+// 词库单独导出 / 导入（导入后要点保存才生效）
+function stamp() { const d = new Date(), p2 = n => String(n).padStart(2, '0'); return `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}`; }
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+$('lex-export').onclick = () => {
+  const sl = parseLexicon(currentLexText());
+  const data = { app: 'connectwithyou-lexicon', version: 1, exportedAt: new Date().toISOString(),
+                 slots: sl.map(s => ({ name: s.name, items: s.items, groups: s.groups })) };
+  download(`connectwithyou-lexicon-${stamp()}.json`, JSON.stringify(data, null, 2), 'application/json');
+};
+$('lex-import').onclick = () => $('lex-file').click();
+$('lex-file').onchange = async e => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  try {
+    const raw = await f.text();
+    let text;
+    try {
+      const data = JSON.parse(raw);
+      if (Array.isArray(data.slots)) text = serializeLexicon(data.slots.map(s => ({ name: String(s.name || '格'),
+        items: (s.items || []).map(String), groups: (s.groups || []).map(g => ({ name: String(g.name || '组'), items: (g.items || []).map(String) })) })));
+      else if (typeof data.lexicon === 'string') text = data.lexicon;   // 整份备份文件也认
+      else throw new Error('文件里没有词库');
+    } catch (err) {
+      if (err instanceof SyntaxError) text = raw;                        // 不是 JSON：当成 # / ## 文本
+      else throw err;
+    }
+    const n = parseLexicon(text).length;
+    if (!n) throw new Error('没读到任何格子');
+    const replace = confirm(`读到 ${n} 格。\n点【确定】覆盖现在的词库\n点【取消】追加到最后\n（导入后要点保存才生效）`);
+    setLexMode(lexMode, replace ? text : currentLexText() + '\n' + text);
+  } catch (err) { alert('导入失败：' + err.message); }
 };
 
 /* ───────── 设置 ───────── */
