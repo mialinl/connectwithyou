@@ -240,6 +240,7 @@
         <input type="number" id="s-pmax" min="1" max="1440" step="1"></div>
       <div class="row"><label for="s-sig">顶部信号延迟</label><input type="checkbox" id="s-sig"></div>
       <div class="row"><label for="s-marks">小标记（对上了吗）</label><input type="checkbox" id="s-marks"></div>
+      <div class="row"><label for="s-pres">开口前先掷“在不在”</label><input type="checkbox" id="s-pres"></div>
       <div class="help">弹窗：切到后台时他说话会弹通知。iOS 要从主屏幕图标打开才有，第一次打开开关会问你要不要允许。
 主动开口：在间隔里随机挑一个时间点他自己开口，跟你说没说话无关。页面在跑（开着或保活中）才会准时；被系统关掉的话，下次打开时补说一次。
 信号延迟：每 30 秒随机掷一个 1~999ms 的数字，他每句话的骰子里也会记下当时的数字，方便以后对照。</div>
@@ -309,8 +310,8 @@ const DEFAULT_LEXICON = `# 称呼
 ，｜……｜——
 `;
 
-const VERSION = 'v0.20';
-const DEFAULT_SETTINGS = { me: '零零', him: '安迷修', trace: true, scan: true, maxSentences: 5, delayMin: 1.5, delayMax: 4, thinkBase: 0.5, thinkPer: 0.25, keepalive: true, meRight: true, notify: false, poke: false, pokeMin: 30, pokeMax: 180, signal: true, marks: true };
+const VERSION = 'v0.21';
+const DEFAULT_SETTINGS = { me: '零零', him: '安迷修', trace: true, scan: true, maxSentences: 5, delayMin: 1.5, delayMax: 4, thinkBase: 0.5, thinkPer: 0.25, keepalive: true, meRight: true, notify: false, poke: false, pokeMin: 30, pokeMax: 180, signal: true, marks: true, presence: true };
 
 /* ───────── 存储（只在本机） ───────── */
 const K = { lex: 'cwy.lexicon', set: 'cwy.settings', log: 'cwy.log' };
@@ -472,7 +473,7 @@ function renderEntry(en) {
   } else if (en.who === 'him') {
     line.appendChild(el('span', 'p-him', settings.him + ' > '));
     if (en.text) line.appendChild(document.createTextNode(en.text));
-    else line.appendChild(el('span', 'silence', '[静默]'));
+    else line.appendChild(el('span', 'silence', en.absent ? '（不在）' : '[静默]'));
   } else {
     line.classList.add('sys');
     line.appendChild(document.createTextNode(en.text));
@@ -498,7 +499,7 @@ function markRow(en) {
   return row;
 }
 function showStats() {
-  const kind = en => /^拼音 /.test(en.trace || '') ? '拼音' : /^是否 /.test(en.trace || '') ? '是否'
+  const kind = en => en.absent ? '不在' : /^拼音 /.test(en.trace || '') ? '拼音' : /^是否 /.test(en.trace || '') ? '是否'
                    : /^主动开口/.test(en.trace || '') ? '主动开口' : '普通句';
   const hour = en => { const h = new Date(en.t).getHours(); return h < 6 ? '凌晨 0-6' : h < 12 ? '上午 6-12' : h < 18 ? '下午 12-18' : '晚上 18-24'; };
   const sigb = en => { const m = /信号 (\d+)ms/.exec(en.trace || ''); if (!m) return null; const v = +m[1]; return v < 334 ? '信号 <334' : v < 667 ? '信号 334-666' : '信号 ≥667'; };
@@ -511,7 +512,7 @@ function showStats() {
   };
   const by = (fn, order) => order.map(k => [k, marked.filter(e => fn(e) === k)]).filter(([, a]) => a.length).map(([k, a]) => '  ' + line(k, a));
   [`── 小标记统计 · ${marked.length} 句 ──`, line('全部', marked), '按方式：',
-   ...by(kind, ['普通句', '主动开口', '是否', '拼音']), '按时间：',
+   ...by(kind, ['普通句', '主动开口', '不在', '是否', '拼音']), '按时间：',
    ...by(hour, ['凌晨 0-6', '上午 6-12', '下午 12-18', '晚上 18-24']), '按信号：',
    ...by(sigb, ['信号 <334', '信号 334-666', '信号 ≥667']),
    '（% = 对上 ÷（对上＋没对上），说不清不算）'].forEach(sysLine);
@@ -581,6 +582,7 @@ async function speak(poke = false) {
   beat();
   try {
     const max = Math.max(1, settings.maxSentences | 0);
+    let presTrace = '';
     for (let s = 0; s < max; s++) {
       const parts = [];
 
@@ -599,6 +601,22 @@ async function speak(poke = false) {
       typingLine = line;
       if (stick) toBottom();
 
+      // 在不在：每次开口前先掷一下，落到「不在」这一轮就不说话（空着按回车 / 再发一句会重新掷）
+      if (s === 0 && settings.presence) {
+        const pr = await decide(['在', '不在'], scanEl);
+        live();
+        presTrace = `在不在 ${pr + 1}/2 ${pr ? '不在' : '在'}`;
+        if (pr === 1) {
+          line.remove();
+          typingLine = null;
+          if (!poke) {
+            const tr = [presTrace];
+            if (settings.signal) tr.push(`信号 ${sig}ms`);
+            push({ who: 'him', text: '', absent: true, t: Date.now(), trace: tr.join(' · ') });
+          }
+          break;
+        }
+      }
       const seq = slots.filter(sl => !isGap(sl));
       const gap = slots.find(isGap);
       for (const [k, slot] of seq.entries()) {
@@ -632,6 +650,7 @@ async function speak(poke = false) {
       const text = parts.map(p => p.text).join('');
       const traces = parts.map(p => p.trace);
       let cont = false;
+      if (s === 0 && presTrace) traces.unshift(presTrace);
       if (poke && s === 0) traces.unshift('主动开口');
       if (s < max - 1) {
         const c = randInt(2);
@@ -1191,6 +1210,7 @@ function openSet() {
   $('s-pmax').value = settings.pokeMax;
   $('s-sig').checked = settings.signal;
   $('s-marks').checked = settings.marks;
+  $('s-pres').checked = settings.presence;
   $('ov-set').classList.add('open');
 }
 function closeSet() { $('ov-set').classList.remove('open'); }
@@ -1219,6 +1239,7 @@ $('set-save').onclick = async () => {
   if (settings.poke && oldPoke !== [settings.poke, settings.pokeMin, settings.pokeMax].join()) schedulePoke();
   settings.signal = $('s-sig').checked;
   settings.marks = $('s-marks').checked;
+  settings.presence = $('s-pres').checked;
   rollSig();
   settings.keepalive ? keep.start() : keep.stop();
   save(K.set, settings);
