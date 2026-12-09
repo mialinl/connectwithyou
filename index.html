@@ -81,6 +81,10 @@
   .silence { color: var(--dim); font-style: italic; }
   .trace { color: var(--dim); font-size: 12px; margin: 0 0 8px 2ch; white-space: pre-wrap; word-break: break-word; }
   .hide-trace .trace { display: none; }
+  .mk { color: var(--dim); font-size: 12px; margin: -4px 0 8px 2ch; }
+  .mk span { cursor: pointer; padding: 2px 6px 2px 0; }
+  .mk span.on { color: var(--fg); text-decoration: underline; }
+  .no-marks .mk { display: none; }
   .cursor {
     display: inline-block; width: 0.6em; height: 1.1em; vertical-align: text-bottom;
     background: var(--him); animation: blink 1s steps(1) infinite; margin-left: 1px;
@@ -235,6 +239,7 @@
         <input type="number" id="s-pmin" min="1" max="1440" step="1"> ~
         <input type="number" id="s-pmax" min="1" max="1440" step="1"></div>
       <div class="row"><label for="s-sig">顶部信号延迟</label><input type="checkbox" id="s-sig"></div>
+      <div class="row"><label for="s-marks">小标记（对上了吗）</label><input type="checkbox" id="s-marks"></div>
       <div class="help">弹窗：切到后台时他说话会弹通知。iOS 要从主屏幕图标打开才有，第一次打开开关会问你要不要允许。
 主动开口：在间隔里随机挑一个时间点他自己开口，跟你说没说话无关。页面在跑（开着或保活中）才会准时；被系统关掉的话，下次打开时补说一次。
 信号延迟：每 30 秒随机掷一个 1~999ms 的数字，他每句话的骰子里也会记下当时的数字，方便以后对照。</div>
@@ -304,8 +309,8 @@ const DEFAULT_LEXICON = `# 称呼
 ，｜……｜——
 `;
 
-const VERSION = 'v0.19';
-const DEFAULT_SETTINGS = { me: '零零', him: '安迷修', trace: true, scan: true, maxSentences: 5, delayMin: 1.5, delayMax: 4, thinkBase: 0.5, thinkPer: 0.25, keepalive: true, meRight: true, notify: false, poke: false, pokeMin: 30, pokeMax: 180, signal: true };
+const VERSION = 'v0.20';
+const DEFAULT_SETTINGS = { me: '零零', him: '安迷修', trace: true, scan: true, maxSentences: 5, delayMin: 1.5, delayMax: 4, thinkBase: 0.5, thinkPer: 0.25, keepalive: true, meRight: true, notify: false, poke: false, pokeMin: 30, pokeMax: 180, signal: true, marks: true };
 
 /* ───────── 存储（只在本机） ───────── */
 const K = { lex: 'cwy.lexicon', set: 'cwy.settings', log: 'cwy.log' };
@@ -474,8 +479,44 @@ function renderEntry(en) {
   }
   frag.appendChild(line);
   if (en.trace) frag.appendChild(el('div', 'trace', '⚄ ' + en.trace));
+  if (en.who === 'him') frag.appendChild(markRow(en));
   return frag;
 }
+/* 「对上了」小标记：点一下记下这句有没有对上，再点一次取消。攒够了用 /统计 看 */
+const MARKS = [['hit', '对上'], ['miss', '没对上'], ['unk', '说不清']];
+function markRow(en) {
+  const row = el('div', 'mk');
+  for (const [k, label] of MARKS) {
+    const b = el('span', en.mark === k ? 'on' : null, label);
+    b.onclick = () => {
+      en.mark = en.mark === k ? undefined : k;
+      save(K.log, log);
+      [...row.children].forEach((c, i) => c.classList.toggle('on', en.mark === MARKS[i][0]));
+    };
+    row.appendChild(b);
+  }
+  return row;
+}
+function showStats() {
+  const kind = en => /^拼音 /.test(en.trace || '') ? '拼音' : /^是否 /.test(en.trace || '') ? '是否'
+                   : /^主动开口/.test(en.trace || '') ? '主动开口' : '普通句';
+  const hour = en => { const h = new Date(en.t).getHours(); return h < 6 ? '凌晨 0-6' : h < 12 ? '上午 6-12' : h < 18 ? '下午 12-18' : '晚上 18-24'; };
+  const sigb = en => { const m = /信号 (\d+)ms/.exec(en.trace || ''); if (!m) return null; const v = +m[1]; return v < 334 ? '信号 <334' : v < 667 ? '信号 334-666' : '信号 ≥667'; };
+  const marked = log.filter(en => en.who === 'him' && en.mark);
+  if (!marked.length) return sysLine('还没有标记。每句他的话下面点「对上 / 没对上 / 说不清」，攒一阵子再来看。');
+  const line = (name, arr) => {
+    const h = arr.filter(e => e.mark === 'hit').length, m = arr.filter(e => e.mark === 'miss').length, u = arr.length - h - m;
+    const rate = h + m ? Math.round(h * 100 / (h + m)) + '%' : '—';
+    return `${name}：${rate}（对${h} 没${m} 不清${u}）`;
+  };
+  const by = (fn, order) => order.map(k => [k, marked.filter(e => fn(e) === k)]).filter(([, a]) => a.length).map(([k, a]) => '  ' + line(k, a));
+  [`── 小标记统计 · ${marked.length} 句 ──`, line('全部', marked), '按方式：',
+   ...by(kind, ['普通句', '主动开口', '是否', '拼音']), '按时间：',
+   ...by(hour, ['凌晨 0-6', '上午 6-12', '下午 12-18', '晚上 18-24']), '按信号：',
+   ...by(sigb, ['信号 <334', '信号 334-666', '信号 ≥667']),
+   '（% = 对上 ÷（对上＋没对上），说不清不算）'].forEach(sysLine);
+}
+
 function banner() {
   const lines = [
     'connectwithyou ' + VERSION,
@@ -494,6 +535,7 @@ function renderAll() {
   for (const en of log) logEl.appendChild(renderEntry(en));
   document.body.classList.toggle('hide-trace', !settings.trace);
   document.body.classList.toggle('me-right', settings.meRight);
+  document.body.classList.toggle('no-marks', !settings.marks);
   $('prompt').textContent = settings.me + ' $';
   toBottom();
 }
@@ -742,6 +784,7 @@ const HELP = [
   '/是否 问题   问他一个是否题，他从 是｜否｜不清楚 里选',
   '/拼音 问题   他自己一个音节一个音节拼词（口语常用词 + 你的词库，最多连拼 4 个）',
   '/清屏    清空聊天记录（会先确认）',
+  '/统计    看小标记：他哪种方式、什么时间、什么信号下最准',
   '/帮助    显示这段',
 ];
 $('input').addEventListener('submit', e => {
@@ -760,6 +803,7 @@ function command(v) {
   if (c === '设置') return openSet();
   if (c === '导出') return exportData();
   if (c === '清屏') return clearLog();
+  if (c === '统计') return showStats();
   const arg = (...names) => { for (const n of names) if (c === n || c.startsWith(n + ' ')) return c.slice(n.length).trim(); return null; };
   let q;
   if ((q = arg('快速抽牌', '抽牌')) !== null) return drawCard(q);
@@ -1146,6 +1190,7 @@ function openSet() {
   $('s-pmin').value = settings.pokeMin;
   $('s-pmax').value = settings.pokeMax;
   $('s-sig').checked = settings.signal;
+  $('s-marks').checked = settings.marks;
   $('ov-set').classList.add('open');
 }
 function closeSet() { $('ov-set').classList.remove('open'); }
@@ -1173,6 +1218,7 @@ $('set-save').onclick = async () => {
   settings.pokeMax = Math.min(1440, Math.max(settings.pokeMin, Math.round(num('s-pmax', 180))));
   if (settings.poke && oldPoke !== [settings.poke, settings.pokeMin, settings.pokeMax].join()) schedulePoke();
   settings.signal = $('s-sig').checked;
+  settings.marks = $('s-marks').checked;
   rollSig();
   settings.keepalive ? keep.start() : keep.stop();
   save(K.set, settings);
