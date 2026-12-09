@@ -304,7 +304,7 @@ const DEFAULT_LEXICON = `# 称呼
 ，｜……｜——
 `;
 
-const VERSION = 'v0.16';
+const VERSION = 'v0.17';
 const DEFAULT_SETTINGS = { me: '零零', him: '安迷修', trace: true, scan: true, maxSentences: 5, delayMin: 1.5, delayMax: 4, thinkBase: 0.5, thinkPer: 0.25, keepalive: true, meRight: true, notify: false, poke: false, pokeMin: 30, pokeMax: 180, signal: true };
 
 /* ───────── 存储（只在本机） ───────── */
@@ -403,8 +403,8 @@ function rollSlot(slot) {
 }
 /* 一步决定：想的时间跟着选项多少走；想的时候候选词在光标后面闪过（只是给你看），
    最后停在哪个只由 crypto 决定 */
-async function decide(labels, scanEl) {
-  const think = Math.round((settings.thinkBase + settings.thinkPer * labels.length) * 1000) + randMs(0, 0.8);
+async function decide(labels, scanEl, cap = Infinity) {   // cap：选项特别多时（拼音）想的时间别跟着无限变长
+  const think = Math.round((settings.thinkBase + settings.thinkPer * Math.min(labels.length, cap)) * 1000) + randMs(0, 0.8);
   const end = Date.now() + think;
   scanEl.classList.remove('land');
   if (settings.scan) {
@@ -740,6 +740,7 @@ const HELP = [
   '/导出    下载备份文件',
   '/抽牌 问题   抽一张塔罗看他的状态（问题可不写；只显示，不会让他开口）',
   '/是否 问题   问他一个是否题，他从 是｜否｜不清楚 里选',
+  '/拼音 问题   他自己一个音节一个音节拼词（一万个常用词里，最多连拼 4 个）',
   '/清屏    清空聊天记录（会先确认）',
   '/帮助    显示这段',
 ];
@@ -763,6 +764,7 @@ function command(v) {
   let q;
   if ((q = arg('快速抽牌', '抽牌')) !== null) return drawCard(q);
   if ((q = arg('是否问答', '是否')) !== null) return askYesNo(q);
+  if ((q = arg('拼音')) !== null) return askPinyin(q);
   HELP.forEach(sysLine);
 }
 
@@ -802,6 +804,89 @@ async function askYesNo(q) {
     if (settings.signal) tr.push(`信号 ${sig}ms`);
     push({ who: 'him', text: opts[i], t: Date.now(), trace: tr.join(' · ') });
     notify(opts[i]);
+  } finally {
+    if (my === gen) { line.remove(); typingLine = null; state = 'idle'; }
+  }
+}
+
+/* ───────── 拼音：他一个音节一个音节地拼，系统只列出还能拼成词的下一个音节（像输入法联想），
+   每一步都是平均随机；拼完再从同音词里挑一个。词典是一万个常用词 ───────── */
+let PY = null;
+async function loadPinyin() {
+  if (PY) return PY;
+  const d = await (await fetch('pinyin.json')).json();
+  const root = { c: {}, w: null };
+  for (const [k, words] of Object.entries(d)) {
+    let n = root;
+    for (const sy of k.split(' ')) n = n.c[sy] || (n.c[sy] = { c: {}, w: null });
+    n.w = words;
+  }
+  return (PY = root);
+}
+async function askPinyin(q) {
+  if (state !== 'idle') return sysLine('（他正在说话，等他说完再问）');
+  let root;
+  try { root = await loadPinyin(); } catch (e) { return sysLine('⚠ 拼音词典没加载出来，联网再试一次'); }
+  if (q) push({ who: 'me', text: '（拼音）' + q, t: Date.now() });
+  const my = ++gen;
+  const live = () => { if (my !== gen) throw ABORT; };
+  state = 'typing';
+  beat();
+  const line = el('div', 'line');
+  line.appendChild(el('span', 'ts', hhmm(Date.now())));
+  line.appendChild(el('span', 'p-him', settings.him + ' > '));
+  const textSpan = el('span');
+  const pySpan = el('span', 'scan');
+  const cursor = el('span', 'cursor');
+  const scanEl = el('span', 'scan');
+  line.append(textSpan, pySpan, cursor, scanEl);
+  logEl.appendChild(line);
+  typingLine = line;
+  toBottom();
+  const MAXW = 4, END = '（就这样）';
+  const words = [], traces = [];
+  try {
+    for (let k = 0; k < MAXW; k++) {
+      let node = root;
+      const syl = [];
+      pySpan.textContent = '';
+      for (;;) {
+        const kids = Object.keys(node.c).sort();
+        if (!kids.length) break;
+        const labels = syl.length && node.w ? kids.concat(END) : kids;
+        const i = await decide(labels, scanEl, 16);
+        live();
+        if (labels[i] === END) { traces.push(`结束 ${i + 1}/${labels.length}`); break; }
+        traces.push(`${labels[i]} ${i + 1}/${labels.length}`);
+        syl.push(labels[i]);
+        node = node.c[labels[i]];
+        for (const ch of (syl.length > 1 ? ' ' : '') + labels[i]) {
+          pySpan.textContent += ch;
+          beat();
+          await sleep(randMs(0.05, 0.12));
+          live();
+        }
+      }
+      const j = await decide(node.w, scanEl);
+      live();
+      traces.push(`${node.w[j]} ${j + 1}/${node.w.length}`);
+      words.push(node.w[j]);
+      pySpan.textContent = '';
+      textSpan.textContent = words.join(' ');
+      await sleep(randMs(0.2, 0.5));
+      live();
+      if (k < MAXW - 1) {
+        const c = randInt(2);
+        traces.push(`继续 ${c + 1}/2 ${c === 0 ? '是' : '停'}`);
+        if (c !== 0) break;
+      }
+    }
+    const text = words.join(' ');
+    if (settings.signal) traces.push(`信号 ${sig}ms`);
+    push({ who: 'him', text, t: Date.now(), trace: '拼音 ' + traces.join(' · ') });
+    notify(text);
+  } catch (e) {
+    if (e !== ABORT) sysLine('⚠ 出错了：' + (e && e.message || e));
   } finally {
     if (my === gen) { line.remove(); typingLine = null; state = 'idle'; }
   }
