@@ -310,7 +310,7 @@ const DEFAULT_LEXICON = `# 称呼
 ，｜……｜——
 `;
 
-const VERSION = 'v0.21';
+const VERSION = 'v0.22';
 const DEFAULT_SETTINGS = { me: '零零', him: '安迷修', trace: true, scan: true, maxSentences: 5, delayMin: 1.5, delayMax: 4, thinkBase: 0.5, thinkPer: 0.25, keepalive: true, meRight: true, notify: false, poke: false, pokeMin: 30, pokeMax: 180, signal: true, marks: true, presence: true };
 
 /* ───────── 存储（只在本机） ───────── */
@@ -1167,28 +1167,49 @@ $('lex-export').onclick = () => {
   download(`connectwithyou-lexicon-${stamp()}.json`, JSON.stringify(data, null, 2), 'application/json');
 };
 $('lex-import').onclick = () => $('lex-file').click();
+// 把各种文件读成词库文本：connectwithyou 词库 / 整份备份、chat 的字卡文件、# / ## 纯文本
+const cleanWord = w => String(w).replace(/[｜|]/g, '/').replace(/\s*\n\s*/g, ' ').replace(/^#+\s*/, '').trim();
+function lexTextFromData(data) {
+  if (Array.isArray(data.slots)) return serializeLexicon(data.slots.map(s => ({ name: String(s.name || '格'),
+    items: (s.items || []).map(cleanWord).filter(Boolean),
+    groups: (s.groups || []).map(g => ({ name: cleanWord(g.name || '组') || '组', items: (g.items || []).map(cleanWord).filter(Boolean) })) })));
+  if (typeof data.lexicon === 'string') return data.lexicon;               // 整份备份文件
+  if (Array.isArray(data.customReplies) || Array.isArray(data.customReplyGroups)) {   // chat 的字卡文件
+    const all = (data.customReplies || []).map(cleanWord).filter(Boolean);
+    const groups = [], used = new Set(), off = new Set();
+    for (const g of data.customReplyGroups || []) {
+      const items = (g.items || []).map(cleanWord).filter(Boolean);
+      if (g.disabled) { items.forEach(w => off.add(w)); continue; }         // chat 里关掉的组不要
+      groups.push({ name: cleanWord(g.name || '组') || '组', items });
+      items.forEach(w => used.add(w));
+    }
+    const rest = [...new Set(all)].filter(w => !used.has(w) && !off.has(w));
+    if (!groups.length) return serializeLexicon([{ name: '字卡', items: rest, groups: [] }]);
+    if (rest.length) groups.push({ name: '其他', items: rest });
+    return serializeLexicon([{ name: '字卡', items: [], groups }]);
+  }
+  return null;
+}
+function lexTextFromRaw(raw) {
+  let data;
+  try { data = JSON.parse(raw); } catch (e) { return raw; }                 // 不是 JSON：当成 # / ## 文本
+  const t = lexTextFromData(data);
+  if (t == null) throw new Error('文件里没有词库，也不是字卡文件');
+  return t;
+}
+function importLexText(text, from) {
+  const sl = parseLexicon(text);
+  if (!sl.length) throw new Error('没读到任何格子');
+  if (!$('ov-lex').classList.contains('open')) openLex();
+  const replace = confirm(`${from}读到 ${sl.length} 格 · ${countBlocks(sl)} 个词。\n点【确定】覆盖现在的词库\n点【取消】追加到最后\n（导入后要点保存才生效）`);
+  setLexMode(lexMode, replace ? text : currentLexText() + '\n' + text);
+}
 $('lex-file').onchange = async e => {
   const f = e.target.files[0];
   e.target.value = '';
   if (!f) return;
-  try {
-    const raw = await f.text();
-    let text;
-    try {
-      const data = JSON.parse(raw);
-      if (Array.isArray(data.slots)) text = serializeLexicon(data.slots.map(s => ({ name: String(s.name || '格'),
-        items: (s.items || []).map(String), groups: (s.groups || []).map(g => ({ name: String(g.name || '组'), items: (g.items || []).map(String) })) })));
-      else if (typeof data.lexicon === 'string') text = data.lexicon;   // 整份备份文件也认
-      else throw new Error('文件里没有词库');
-    } catch (err) {
-      if (err instanceof SyntaxError) text = raw;                        // 不是 JSON：当成 # / ## 文本
-      else throw err;
-    }
-    const n = parseLexicon(text).length;
-    if (!n) throw new Error('没读到任何格子');
-    const replace = confirm(`读到 ${n} 格。\n点【确定】覆盖现在的词库\n点【取消】追加到最后\n（导入后要点保存才生效）`);
-    setLexMode(lexMode, replace ? text : currentLexText() + '\n' + text);
-  } catch (err) { alert('导入失败：' + err.message); }
+  try { importLexText(lexTextFromRaw(await f.text()), ''); }
+  catch (err) { alert('导入失败：' + err.message); }
 };
 
 /* ───────── 设置 ───────── */
@@ -1266,7 +1287,13 @@ $('file-import').onchange = async e => {
   if (!f) return;
   try {
     const data = JSON.parse(await f.text());
-    if (data.app !== 'connectwithyou') throw new Error('不是 connectwithyou 的备份文件');
+    if (data.app !== 'connectwithyou') {
+      const t = lexTextFromData(data);                    // 不是整份备份：是词库或字卡文件的话，导进词库
+      if (t == null) throw new Error('不是 connectwithyou 的备份，也不是词库或字卡文件');
+      closeSet();
+      importLexText(t, '这是词库 / 字卡文件，会导进 [词库]。\n');
+      return;
+    }
     if (!confirm('导入会覆盖现在的词库、设置和聊天记录，继续吗？')) return;
     if (typeof data.lexicon === 'string') { lexiconText = data.lexicon; slots = parseLexicon(lexiconText); save(K.lex, lexiconText); }
     if (data.settings) { settings = Object.assign({}, DEFAULT_SETTINGS, data.settings); save(K.set, settings); }
