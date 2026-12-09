@@ -267,7 +267,7 @@ const DEFAULT_LEXICON = `# 称呼
 ，｜……｜——
 `;
 
-const VERSION = 'v0.14';
+const VERSION = 'v0.15';
 const DEFAULT_SETTINGS = { me: '零零', him: '安迷修', trace: true, scan: true, maxSentences: 5, delayMin: 1.5, delayMax: 4, thinkBase: 0.5, thinkPer: 0.25, keepalive: true, meRight: true, notify: false, poke: false, pokeMin: 30, pokeMax: 180, signal: true };
 
 /* ───────── 存储（只在本机） ───────── */
@@ -701,8 +701,8 @@ const HELP = [
   '/词库    编辑他的词',
   '/设置    名字、骰子显示、备份',
   '/导出    下载备份文件',
-  '/抽牌    从词库里随手抽一张（只显示，不算他说的）',
-  '/是否    问他一个是否题，他从 是｜否｜不清楚 里选',
+  '/抽牌 问题   抽一张塔罗看他的状态（问题可不写；只显示，不会让他开口）',
+  '/是否 问题   问他一个是否题，他从 是｜否｜不清楚 里选',
   '/清屏    清空聊天记录（会先确认）',
   '/帮助    显示这段',
 ];
@@ -722,24 +722,28 @@ function command(v) {
   if (c === '设置') return openSet();
   if (c === '导出') return exportData();
   if (c === '清屏') return clearLog();
-  if (c === '抽牌' || c === '快速抽牌') return drawCard();
-  if (c === '是否' || c === '是否问答') return askYesNo();
+  const arg = (...names) => { for (const n of names) if (c === n || c.startsWith(n + ' ')) return c.slice(n.length).trim(); return null; };
+  let q;
+  if ((q = arg('快速抽牌', '抽牌')) !== null) return drawCard(q);
+  if ((q = arg('是否问答', '是否')) !== null) return askYesNo(q);
   HELP.forEach(sysLine);
 }
 
-function drawCard() {
-  const pool = [];
-  for (const sl of slots) {
-    if (isGap(sl)) continue;
-    if (sl.groups.length) for (const g of sl.groups) for (const w of g.items) pool.push([w, `${sl.name}·${g.name}`]);
-    else for (const w of sl.items) pool.push([w, sl.name]);
-  }
-  if (!pool.length) return sysLine('⚠ 词库是空的');
-  const i = randInt(pool.length);
-  push({ who: 'sys', text: `🂠 抽牌：${pool[i][0]}`, t: Date.now(), trace: `抽牌 ${i + 1}/${pool.length} ${pool[i][1]}` });
+const TAROT = ['愚者', '魔术师', '女祭司', '皇后', '皇帝', '教皇', '恋人', '战车', '力量', '隐士', '命运之轮',
+  '正义', '倒吊人', '死神', '节制', '恶魔', '高塔', '星星', '月亮', '太阳', '审判', '世界']
+  .concat(...['权杖', '圣杯', '宝剑', '星币'].map(suit =>
+    ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '侍从', '骑士', '王后', '国王'].map(r => suit + r)));
+// 塔罗：78 张均匀抽一张，正逆位各一半。只显示、存进记录，不算你发的消息，也不会让他开口
+function drawCard(q) {
+  const i = randInt(TAROT.length), rev = randInt(2);
+  const card = TAROT[i] + (rev ? '（逆位）' : '（正位）');
+  const tr = [`塔罗 ${i + 1}/${TAROT.length}`, `${rev ? '逆位' : '正位'} ${rev + 1}/2`];
+  if (settings.signal) tr.push(`信号 ${sig}ms`);
+  push({ who: 'sys', text: `🂠 ${q ? q + ' → ' : '抽牌 → '}${card}`, t: Date.now(), trace: tr.join(' · ') });
 }
-async function askYesNo() {
+async function askYesNo(q) {
   if (state !== 'idle') return sysLine('（他正在说话，等他说完再问）');
+  if (q) push({ who: 'me', text: '（是否）' + q, t: Date.now() });   // 只记下问题，不另外排一轮回复
   const my = ++gen;
   state = 'typing';
   beat();
