@@ -304,7 +304,7 @@ const DEFAULT_LEXICON = `# 称呼
 ，｜……｜——
 `;
 
-const VERSION = 'v0.18';
+const VERSION = 'v0.19';
 const DEFAULT_SETTINGS = { me: '零零', him: '安迷修', trace: true, scan: true, maxSentences: 5, delayMin: 1.5, delayMax: 4, thinkBase: 0.5, thinkPer: 0.25, keepalive: true, meRight: true, notify: false, poke: false, pokeMin: 30, pokeMax: 180, signal: true };
 
 /* ───────── 存储（只在本机） ───────── */
@@ -811,7 +811,7 @@ async function askYesNo(q) {
 
 /* ───────── 拼音：他一个音节一个音节地拼，系统只列出还能拼成词的下一个音节（像输入法联想），
    每一步都是平均随机；拼完再从同音词里挑一个。
-   词典 = 影视字幕里最常用的约三千个口语词（SUBTLEX-CH）+ 你词库里的词 ───────── */
+   词典 = 影视字幕里最常用的约两千个口语词 + 一小把单字（SUBTLEX-CH）+ 你词库里的词 ───────── */
 let PYDATA = null, PY = null, PYFOR = null;
 const LEXMARK = new Set();   // 从你词库并进来的词
 async function loadPinyin() {
