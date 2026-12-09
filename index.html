@@ -59,6 +59,7 @@
   header .title { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   header .dot { color: var(--ok); }
   header .dot.off { color: var(--dim); }
+  header .sig { white-space: nowrap; font-variant-numeric: tabular-nums; }
   button {
     font: inherit; color: var(--fg); background: none; border: 1px solid var(--line);
     padding: 4px 10px; border-radius: 4px; cursor: pointer;
@@ -137,6 +138,7 @@
 <body>
 <header>
   <span class="title"><span class="dot off" id="dot" title="后台保活">●</span> connectwithyou</span>
+  <span class="sig" id="sig" title="信号延迟（随机，仅供参考）"></span>
   <button type="button" id="btn-lex">[词库]</button>
   <button type="button" id="btn-set">[设置]</button>
 </header>
@@ -190,6 +192,16 @@
       <div class="row"><label for="s-scan">看他找词</label><input type="checkbox" id="s-scan"></div>
       <div class="row"><label for="s-keep">后台保活</label><input type="checkbox" id="s-keep"></div>
       <div class="row"><label for="s-right">我的消息靠右</label><input type="checkbox" id="s-right"></div>
+      <hr>
+      <div class="row"><label for="s-notify">消息弹窗提醒</label><input type="checkbox" id="s-notify"></div>
+      <div class="row"><label for="s-poke">他主动开口</label><input type="checkbox" id="s-poke"></div>
+      <div class="row"><label>主动开口间隔（分钟）</label>
+        <input type="number" id="s-pmin" min="1" max="1440" step="1"> ~
+        <input type="number" id="s-pmax" min="1" max="1440" step="1"></div>
+      <div class="row"><label for="s-sig">顶部信号延迟</label><input type="checkbox" id="s-sig"></div>
+      <div class="help">弹窗：切到后台时他说话会弹通知。iOS 要从主屏幕图标打开才有，第一次打开开关会问你要不要允许。
+主动开口：在间隔里随机挑一个时间点他自己开口，跟你说没说话无关。页面在跑（开着或保活中）才会准时；被系统关掉的话，下次打开时补说一次。
+信号延迟：每 30 秒随机掷一个 1~999ms 的数字，他每句话的骰子里也会记下当时的数字，方便以后对照。</div>
       <div class="help">保活：循环播放一段静音音频，切到后台他也能接着想、接着打字。左上角的点亮绿 = 保活中。开着的时候可能会暂停你手机上别的音乐。</div>
       <hr>
       <div class="row">
@@ -255,8 +267,8 @@ const DEFAULT_LEXICON = `# 称呼
 ，｜……｜——
 `;
 
-const VERSION = 'v0.13';
-const DEFAULT_SETTINGS = { me: '零零', him: '安迷修', trace: true, scan: true, maxSentences: 5, delayMin: 1.5, delayMax: 4, thinkBase: 0.5, thinkPer: 0.25, keepalive: true, meRight: true };
+const VERSION = 'v0.14';
+const DEFAULT_SETTINGS = { me: '零零', him: '安迷修', trace: true, scan: true, maxSentences: 5, delayMin: 1.5, delayMax: 4, thinkBase: 0.5, thinkPer: 0.25, keepalive: true, meRight: true, notify: false, poke: false, pokeMin: 30, pokeMax: 180, signal: true };
 
 /* ───────── 存储（只在本机） ───────── */
 const K = { lex: 'cwy.lexicon', set: 'cwy.settings', log: 'cwy.log' };
@@ -481,7 +493,7 @@ function requestReply() {
   waitTimer = setTimeout(() => { waitTimer = null; if (state === 'waiting') speak(); }, wait);
 }
 
-async function speak() {
+async function speak(poke = false) {
   if (waitTimer) { clearTimeout(waitTimer); waitTimer = null; }
   if (!slots.length) { state = 'idle'; sysLine('⚠ 词库是空的，先去 [词库] 填一点吧'); return; }
   const my = ++gen;
@@ -541,12 +553,15 @@ async function speak() {
       const text = parts.map(p => p.text).join('');
       const traces = parts.map(p => p.trace);
       let cont = false;
+      if (poke && s === 0) traces.unshift('主动开口');
       if (s < max - 1) {
         const c = randInt(2);
         cont = c === 0;
         traces.push(`继续 ${c + 1}/2 ${cont ? '是' : '停'}`);
       }
+      if (settings.signal) traces.push(`信号 ${sig}ms`);
       push({ who: 'him', text, t: Date.now(), trace: traces.join(' · ') });
+      notify(text);
       if (!cont) break;
       await sleep(randMs(0.6, 1.6));
       live();
@@ -562,6 +577,52 @@ async function speak() {
       else { try { localStorage.removeItem(PENDING); } catch (e) {} }
     }
   }
+}
+
+/* ───────── 弹窗提醒 ───────── */
+function canNotify() { return 'Notification' in window && Notification.permission === 'granted'; }
+async function notify(text) {
+  if (!settings.notify || !document.hidden || !canNotify()) return;
+  const body = text || '[静默]';
+  const opt = { body, icon: 'icon-192.png', badge: 'icon-192.png', tag: 'cwy-' + Date.now() };
+  try {
+    const reg = 'serviceWorker' in navigator && await navigator.serviceWorker.getRegistration();
+    if (reg) { await reg.showNotification(settings.him, opt); return; }
+  } catch (e) {}
+  try { new Notification(settings.him, opt); } catch (e) {}
+}
+async function askNotify() {
+  if (!('Notification' in window)) {
+    alert('这里不支持通知。iPhone 要先“添加到主屏幕”，再从主屏幕图标打开（iOS 16.4 以上）。');
+    return false;
+  }
+  if (Notification.permission === 'granted') return true;
+  if (Notification.permission === 'denied') { alert('通知被拒绝过了，要去 iPhone 设置 → 通知 → 传讯 里打开。'); return false; }
+  return (await Notification.requestPermission()) === 'granted';
+}
+
+/* ───────── 他主动开口：时间点只由 crypto 决定，跟你说什么、说没说都无关 ───────── */
+const POKE = 'cwy.nextPoke';
+function nextPoke() { try { return +localStorage.getItem(POKE) || 0; } catch (e) { return 0; } }
+function schedulePoke() {
+  const lo = Math.max(1, settings.pokeMin) * 60, hi = Math.max(lo, settings.pokeMax * 60);
+  try { localStorage.setItem(POKE, String(Date.now() + randMs(lo, hi))); } catch (e) {}
+}
+function checkPoke() {
+  if (!settings.poke || !slots.length) return;
+  const due = nextPoke();
+  if (!due) { schedulePoke(); return; }
+  if (Date.now() < due || state !== 'idle') return;
+  schedulePoke();
+  state = 'waiting';
+  speak(true);
+}
+
+/* ───────── 信号延迟（随机，只是参考） ───────── */
+let sig = 0;
+function rollSig() {
+  sig = 1 + randInt(999);
+  $('sig').textContent = settings.signal ? `⌁ ${sig}ms` : '';
 }
 
 /* 看门狗：iOS 把页面冻住又放回来时，计时器偶尔会不再响，他就卡在半路。
@@ -593,7 +654,8 @@ function watchdog() {
     requestReply();
   }
 }
-setInterval(() => { lastTick = Date.now(); watchdog(); }, 1000);
+setInterval(() => { lastTick = Date.now(); watchdog(); checkPoke(); }, 1000);
+setInterval(rollSig, 30000);
 ['pointerdown', 'focus', 'pageshow'].forEach(ev => window.addEventListener(ev, () => watchdog()));
 
 /* 后台保活：循环放静音音频，iOS 就不会冻住页面（不能 muted / 音量 0，否则不算在播放） */
@@ -639,6 +701,8 @@ const HELP = [
   '/词库    编辑他的词',
   '/设置    名字、骰子显示、备份',
   '/导出    下载备份文件',
+  '/抽牌    从词库里随手抽一张（只显示，不算他说的）',
+  '/是否    问他一个是否题，他从 是｜否｜不清楚 里选',
   '/清屏    清空聊天记录（会先确认）',
   '/帮助    显示这段',
 ];
@@ -658,7 +722,48 @@ function command(v) {
   if (c === '设置') return openSet();
   if (c === '导出') return exportData();
   if (c === '清屏') return clearLog();
+  if (c === '抽牌' || c === '快速抽牌') return drawCard();
+  if (c === '是否' || c === '是否问答') return askYesNo();
   HELP.forEach(sysLine);
+}
+
+function drawCard() {
+  const pool = [];
+  for (const sl of slots) {
+    if (isGap(sl)) continue;
+    if (sl.groups.length) for (const g of sl.groups) for (const w of g.items) pool.push([w, `${sl.name}·${g.name}`]);
+    else for (const w of sl.items) pool.push([w, sl.name]);
+  }
+  if (!pool.length) return sysLine('⚠ 词库是空的');
+  const i = randInt(pool.length);
+  push({ who: 'sys', text: `🂠 抽牌：${pool[i][0]}`, t: Date.now(), trace: `抽牌 ${i + 1}/${pool.length} ${pool[i][1]}` });
+}
+async function askYesNo() {
+  if (state !== 'idle') return sysLine('（他正在说话，等他说完再问）');
+  const my = ++gen;
+  state = 'typing';
+  beat();
+  const line = el('div', 'line');
+  line.appendChild(el('span', 'ts', hhmm(Date.now())));
+  line.appendChild(el('span', 'p-him', settings.him + ' > '));
+  const cursor = el('span', 'cursor');
+  const scanEl = el('span', 'scan');
+  line.appendChild(cursor);
+  line.appendChild(scanEl);
+  logEl.appendChild(line);
+  typingLine = line;
+  toBottom();
+  const opts = ['是', '否', '不清楚'];
+  try {
+    const i = await decide(opts, scanEl);
+    if (my !== gen) return;
+    const tr = [`是否 ${i + 1}/3 ${opts[i]}`];
+    if (settings.signal) tr.push(`信号 ${sig}ms`);
+    push({ who: 'him', text: opts[i], t: Date.now(), trace: tr.join(' · ') });
+    notify(opts[i]);
+  } finally {
+    if (my === gen) { line.remove(); typingLine = null; state = 'idle'; }
+  }
 }
 
 /* ───────── 词库编辑 ───────── */
@@ -700,12 +805,17 @@ function openSet() {
   $('s-scan').checked = settings.scan;
   $('s-keep').checked = settings.keepalive;
   $('s-right').checked = settings.meRight;
+  $('s-notify').checked = settings.notify;
+  $('s-poke').checked = settings.poke;
+  $('s-pmin').value = settings.pokeMin;
+  $('s-pmax').value = settings.pokeMax;
+  $('s-sig').checked = settings.signal;
   $('ov-set').classList.add('open');
 }
 function closeSet() { $('ov-set').classList.remove('open'); }
 $('btn-set').onclick = openSet;
 $('set-cancel').onclick = closeSet;
-$('set-save').onclick = () => {
+$('set-save').onclick = async () => {
   const num = (id, d) => { const x = parseFloat($(id).value); return isFinite(x) && x >= 0 ? x : d; };
   settings.me = $('s-me').value.trim() || DEFAULT_SETTINGS.me;
   settings.him = $('s-him').value.trim() || DEFAULT_SETTINGS.him;
@@ -718,6 +828,16 @@ $('set-save').onclick = () => {
   settings.scan = $('s-scan').checked;
   settings.keepalive = $('s-keep').checked;
   settings.meRight = $('s-right').checked;
+  const wantNotify = $('s-notify').checked;
+  if (wantNotify && !settings.notify) settings.notify = await askNotify();
+  else settings.notify = wantNotify;
+  const oldPoke = [settings.poke, settings.pokeMin, settings.pokeMax].join();
+  settings.poke = $('s-poke').checked;
+  settings.pokeMin = Math.min(1440, Math.max(1, Math.round(num('s-pmin', 30))));
+  settings.pokeMax = Math.min(1440, Math.max(settings.pokeMin, Math.round(num('s-pmax', 180))));
+  if (settings.poke && oldPoke !== [settings.poke, settings.pokeMin, settings.pokeMax].join()) schedulePoke();
+  settings.signal = $('s-sig').checked;
+  rollSig();
   settings.keepalive ? keep.start() : keep.stop();
   save(K.set, settings);
   closeSet();
@@ -778,6 +898,7 @@ if (window.visualViewport) {
   fit();
 }
 renderAll();
+rollSig();
 // 打开时在最底下报一次版本（聊多了顶上那段就看不到了）；只显示不存
 let hiddenAt = 0;
 function versionLine() {
@@ -788,6 +909,7 @@ function versionLine() {
 if (log.length) versionLine();
 // 上次有话没回完（页面被关掉或重开了）：接着回
 try { if (localStorage.getItem(PENDING)) requestReply(); } catch (e) {}
+checkPoke();   // 主动开口的时间点在关着的时候过了：补说一次
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 }
